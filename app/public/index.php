@@ -25,4 +25,8 @@ $order = isset($_GET['order']) && is_string($_GET['order']) ? trim($_GET['order'
 
 header('Content-Type: text/html; charset=utf-8');
 header('Cache-Control: no-store');
+header("Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; form-action 'self' https://personauth.com https://pay.oqlos.com; frame-ancestors 'none'; base-uri 'self'; object-src 'none'");
+header('X-Content-Type-Options: nosniff');
+header('Referrer-Policy: no-referrer');
+header('X-Frame-Options: DENY');
 echo UserRenderer::render($cfg, $packages, $actor, $csrf, $plan, $order);

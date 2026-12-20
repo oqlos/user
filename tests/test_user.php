@@ -156,6 +156,11 @@ try {
         $ctx = stream_context_create(['http' => ['ignore_errors' => true]]);
         @file_get_contents("http://127.0.0.1:{$port}/api.php?op=orders", false, $ctx);
         assertTrue(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated orders returns 401');
+
+        @file_get_contents("http://127.0.0.1:{$port}/", false, $ctx);
+        $userHdrs = strtolower(implode("\n", $http_response_header ?? []));
+        assertTrue(str_contains($userHdrs, 'content-security-policy:'), 'user index emits CSP header');
+        assertTrue(str_contains($userHdrs, 'x-frame-options: deny'), 'user index emits X-Frame-Options: DENY');
     } finally {
         if ($pid > 0) {
             shell_exec("kill {$pid} 2>/dev/null || true");
