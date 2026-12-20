@@ -2,6 +2,9 @@
 
 validate:
 	PYTHONPATH=/home/tom/github/wellmanifest/project-ssot/src python3 -m project_ssot validate ssot/project.ssot.json
+	@if [ -f /home/tom/github/wellmanifest/plesk/tools/check_projects.py ]; then \
+		python3 /home/tom/github/wellmanifest/plesk/tools/check_projects.py --offline --projects infra/deploy; \
+	fi
 	php -l app/lib/UserConfig.php
 	php -l app/lib/UserCatalog.php
 	php -l app/lib/UserAuth.php

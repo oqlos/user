@@ -3,14 +3,29 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PLESK_HOST="${PLESK_HOST:-plesk}"
+ORIGIN_IP="${ORIGIN_IP:-217.160.250.222}"
 VHOST_ROOT="${VHOST_ROOT:-/var/www/vhosts/oqlos.com}"
 HTTPDOCS_DIR="${VHOST_ROOT}/user.oqlos.com"
 APP_LIB_DIR="${VHOST_ROOT}/oqlos-user-app/lib"
 PRIVATE_DIR="${VHOST_ROOT}/oqlos-user-private"
 USER_OWNER="${USER_OWNER:-oqlos.com_xnieydjbaw:psacln}"
 VHOST_OWNER="${VHOST_OWNER:-oqlos.com_xnieydjbaw:psaserv}"
+PLESK_CHECKER="/home/tom/github/wellmanifest/plesk/tools/check_projects.py"
 
 RSYNC_OPTS=(-rlvz --no-owner --no-group --omit-dir-times --delete)
+
+verify_auth_dns() {
+  local host="$1"
+  for ns in apollo.ns.cloudflare.com rita.ns.cloudflare.com; do
+    local ip
+    ip="$(dig +short "@${ns}" A "${host}" | tail -n 1 || true)"
+    if [ "${ip}" != "${ORIGIN_IP}" ]; then
+      echo "PLS-DNS-002: ${host} @${ns} returned '${ip:-empty}' instead of ${ORIGIN_IP}. Check Plesk DNS zone for oqlos.com and trigger cloudflaredns module sync." >&2
+      exit 2
+    fi
+  done
+  echo "DNS authoritative OK (${host} -> ${ORIGIN_IP} on apollo/rita NS)"
+}
 
 echo "=== 1. Ensuring Plesk user.oqlos.com directories exist ==="
 ssh -o BatchMode=yes "${PLESK_HOST}" "mkdir -p ${APP_LIB_DIR} ${HTTPDOCS_DIR} ${PRIVATE_DIR} && chown ${USER_OWNER} ${PRIVATE_DIR} && chmod 700 ${PRIVATE_DIR}"
@@ -42,26 +57,26 @@ ssh -o BatchMode=yes "${PLESK_HOST}" "
   \"\${PHP_BIN}\" -l ${HTTPDOCS_DIR}/api.php
 "
 
-echo "=== 5. Checking DNS & PersonAuth authorize integration ==="
-AUTH_LOC="$(curl -4 --max-time 10 -s -o /dev/null -D - 'https://personauth.com/oauth/authorize?client_id=user-oqlos-com&redirect_uri=https%3A%2F%2Fuser.oqlos.com%2Fauth-callback.php&response_type=code&scope=openid%20email&state=deploycheck123&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256' | awk '/^[Ll]ocation:/{print $2}' | tr -d '\r' || true)"
-AUTH_CODE="$(curl -4 --max-time 10 -so /dev/null -w '%{http_code}' 'https://personauth.com/oauth/authorize?client_id=user-oqlos-com&redirect_uri=https%3A%2F%2Fuser.oqlos.com%2Fauth-callback.php&response_type=code&scope=openid%20email&state=deploycheck123&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256')"
-test "${AUTH_CODE}" = "200"
-echo "personauth authorize(user-oqlos-com) -> HTTP ${AUTH_CODE} (location: ${AUTH_LOC:-inline})"
+echo "=== 5. Verifying authoritative DNS, TLS, live HTTPS & PersonAuth (user.oqlos.com) ==="
+verify_auth_dns "user.oqlos.com"
 
-USER_AUTH_IP="$(dig +short @apollo.ns.cloudflare.com A user.oqlos.com | tail -n 1 || true)"
-if [ "${USER_AUTH_IP}" = "217.160.250.222" ]; then
-  if curl -4 --resolve "user.oqlos.com:443:217.160.250.222" --max-time 10 -sf https://user.oqlos.com/api.php?op=healthz >/dev/null 2>&1; then
-    curl -4 --resolve "user.oqlos.com:443:217.160.250.222" --max-time 10 -sf https://user.oqlos.com/api.php?op=healthz
-    echo ""
-    curl -4 --resolve "user.oqlos.com:443:217.160.250.222" --max-time 10 -sf https://user.oqlos.com/api.php?op=catalog | python3 -c "import sys,json; d=json.load(sys.stdin); assert d['ok'] and len(d['packages'])>=4; print('catalog plans:', [p['id'] for p in d['packages']])"
-    UNAUTH_CODE="$(curl -4 --resolve "user.oqlos.com:443:217.160.250.222" --max-time 10 -so /dev/null -w '%{http_code}' https://user.oqlos.com/api.php?op=orders)"
-    test "${UNAUTH_CODE}" = "401"
-    echo "unauth /api.php?op=orders -> HTTP ${UNAUTH_CODE}"
-  else
-    echo "NOTICE: user.oqlos.com synced to Plesk; awaiting Let's Encrypt TLS certificate on Plesk."
-  fi
-else
-  echo "NOTICE: user.oqlos.com synced to Plesk; awaiting Cloudflare A record -> 217.160.250.222 + Let's Encrypt."
+curl -4 --max-time 10 -sfI https://user.oqlos.com/ | sed -n '1,6p'
+curl -4 --max-time 10 -sf https://user.oqlos.com/api.php?op=healthz
+echo ""
+curl -4 --max-time 10 -sf https://user.oqlos.com/api.php?op=catalog | python3 -c "import sys,json; d=json.load(sys.stdin); assert d['ok'] and len(d['packages'])>=4; print('catalog plans:', [p['id'] for p in d['packages']])"
+UNAUTH_CODE="$(curl -4 --max-time 10 -so /dev/null -w '%{http_code}' https://user.oqlos.com/api.php?op=orders)"
+test "${UNAUTH_CODE}" = "401"
+echo "unauth /api.php?op=orders -> HTTP ${UNAUTH_CODE}"
+
+AUTH_LOC="$(curl -4 --max-time 10 -s -o /dev/null -D - 'https://user.oqlos.com/api.php?op=auth/login&plan=oqlos-hardware-rig' | awk '/^[Ll]ocation:/{print $2}' | tr -d '\r')"
+echo "auth redirect -> ${AUTH_LOC}"
+AUTH_CODE="$(curl -4 --max-time 10 -so /dev/null -w '%{http_code}' "${AUTH_LOC}")"
+test "${AUTH_CODE}" = "200"
+echo "personauth authorize -> HTTP ${AUTH_CODE}"
+
+if [ -f "${PLESK_CHECKER}" ]; then
+  echo "=== 6. Running wellmanifest/plesk live conformance probe ==="
+  python3 "${PLESK_CHECKER}" --projects "${ROOT_DIR}/infra/deploy" --origin-ip "${ORIGIN_IP}"
 fi
 
 echo "=== Published https://user.oqlos.com/ successfully ==="
