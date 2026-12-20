@@ -88,16 +88,18 @@ try {
         if ($method === 'GET') {
             $nip = (string)($_GET['nip'] ?? '');
             $country = (string)($_GET['country'] ?? 'PL');
+            $refresh = !empty($_GET['refresh']);
         } elseif ($method === 'POST') {
             UserAuth::requireCsrf();
             $raw = (string)file_get_contents('php://input', false, null, 0, 16384);
             $body = json_decode($raw, true);
             $nip = is_array($body) ? (string)($body['nip'] ?? '') : '';
             $country = is_array($body) ? (string)($body['country'] ?? 'PL') : 'PL';
+            $refresh = is_array($body) && !empty($body['refresh']);
         } else {
             $sendJson(405, ['ok' => false, 'error' => 'Wymagana metoda GET lub POST.']);
         }
-        $company = NipLookup::lookup($nip, $country);
+        $company = NipLookup::lookupViaRouter($cfg, $nip, $country, $refresh);
         $sendJson(200, ['ok' => true, 'company' => $company]);
     }
 

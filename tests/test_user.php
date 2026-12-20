@@ -172,6 +172,39 @@ try {
     });
     assertTrue($deCompany['valid'] === true && $deCompany['name'] === '' && $deCompany['address'] === '', 'VIES placeholder --- stripped');
 
+    // 4b. Central router thin client + fallback on 502
+    $rCfg = array_merge($cfg, [
+        'company_router_url' => 'https://api.prototypowanie.pl',
+        'company_router_channel_id' => 'user-oqlos-com',
+        'company_router_secret' => 'sec_router_123',
+    ]);
+    $routed = NipLookup::lookupViaRouter($rCfg, '5260250274', 'PL', false, function (string $url, string $cid, string $sec, string $raw): array {
+        assertTrue(str_contains($url, '/api.php?op=company/lookup') && $cid === 'user-oqlos-com' && $sec === 'sec_router_123', 'router URL & HMAC creds passed');
+        return [
+            'status' => 200,
+            'body' => json_encode([
+                'ok' => true,
+                'company' => ['name' => 'MINISTERSTWO FINANSÓW', 'source' => 'mf-wykaz-vat', 'cache' => ['hit' => true, 'stale' => false]],
+            ]),
+            'error' => '',
+        ];
+    });
+    assertTrue($routed['via'] === 'api.prototypowanie.pl' && $routed['cache']['hit'] === true, 'lookupViaRouter returns cached central response');
+
+    $fallbackRouted = NipLookup::lookupViaRouter(
+        $rCfg,
+        '5260250274',
+        'PL',
+        false,
+        fn (): array => ['status' => 502, 'body' => '', 'error' => 'router outage'],
+        fn (): array => [
+            'status' => 200,
+            'body' => json_encode(['result' => ['subject' => ['name' => 'LOCAL FALLBACK CO', 'nip' => '5260250274', 'statusVat' => 'Czynny', 'residenceAddress' => 'WAW']]]),
+            'error' => '',
+        ]
+    );
+    assertTrue($fallbackRouted['via'] === 'local-fallback' && $fallbackRouted['name'] === 'LOCAL FALLBACK CO', 'lookupViaRouter falls back locally on router 502');
+
     $html = UserRenderer::render($cfg, $pkgs, null, 'csrf123', 'oqlos-hardware-rig');
     assertTrue(str_contains($html, 'user.oqlos.com') && str_contains($html, 'Zaloguj przez PersonAuth'), 'unauthenticated HTML renders login CTA');
     $authHtml = UserRenderer::render($cfg, $pkgs, ['sub' => 'pa_1', 'email' => 'u@example.com'], 'csrf123', 'oqlos-hardware-rig');

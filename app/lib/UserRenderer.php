@@ -240,7 +240,9 @@ async function lookupNip() {
     updatePreview();
     const parts = [c.name || c.vat_id || c.nip];
     if (c.vat_status) parts.push("VAT: " + c.vat_status);
-    if (c.source) parts.push("źródło: " + c.source);
+    if (c.source) parts.push("źródło: " + c.source + (c.via ? " via " + c.via : ""));
+    if (c.cache && c.cache.hit) parts.push(c.cache.stale ? "⚠ cache stale" : "cache: HIT");
+    else if (c.cache) parts.push("cache: MISS");
     nipStatus.textContent = "Zweryfikowano (" + parts.join(" · ") + ").";
     nipStatus.className = "status ok";
   } catch (e) {

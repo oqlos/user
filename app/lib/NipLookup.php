@@ -210,4 +210,80 @@ final class NipLookup
         }
         return $vies;
     }
+
+    public static function postRouterJson(string $url, string $channelId, string $secret, string $rawBody, bool $allowLoopback = false): array
+    {
+        if (!extension_loaded('curl')) {
+            return ['status' => 0, 'body' => '', 'error' => 'Brak cURL w PHP'];
+        }
+        $parts = parse_url($url);
+        $host = strtolower((string)($parts['host'] ?? ''));
+        $isLoopback = in_array($host, ['127.0.0.1', 'localhost', '::1'], true);
+        if (!$isLoopback && (($parts['scheme'] ?? '') !== 'https')) {
+            return ['status' => 0, 'body' => '', 'error' => 'Router wymaga HTTPS'];
+        }
+        $ts = (string)time();
+        $sig = hash_hmac('sha256', $ts . '.' . $rawBody, $secret);
+        $ch = curl_init($url);
+        if ($ch === false) {
+            return ['status' => 0, 'body' => '', 'error' => 'curl_init failed'];
+        }
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true,
+            CURLOPT_POSTFIELDS => $rawBody,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4,
+            CURLOPT_PROTOCOLS => ($isLoopback && $allowLoopback) ? (CURLPROTO_HTTP | CURLPROTO_HTTPS) : CURLPROTO_HTTPS,
+            CURLOPT_SSL_VERIFYPEER => !($isLoopback && $allowLoopback),
+            CURLOPT_SSL_VERIFYHOST => ($isLoopback && $allowLoopback) ? 0 : 2,
+            CURLOPT_CONNECTTIMEOUT => 3,
+            CURLOPT_TIMEOUT => 10,
+            CURLOPT_HTTPHEADER => [
+                'Content-Type: application/json; charset=utf-8',
+                'X-Channel-Id: ' . $channelId,
+                'X-Router-Timestamp: ' . $ts,
+                'X-Router-Signature: ' . $sig,
+            ],
+        ]);
+        $body = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        $err = $body === false ? curl_error($ch) : '';
+        curl_close($ch);
+        return ['status' => $code, 'body' => is_string($body) ? $body : '', 'error' => $err];
+    }
+
+    public static function lookupViaRouter(
+        array $cfg,
+        string $rawNip,
+        string $country = 'PL',
+        bool $refresh = false,
+        ?callable $routerPoster = null,
+        ?callable $localFetcher = null
+    ): array {
+        $routerUrl = rtrim((string)($cfg['company_router_url'] ?? ''), '/');
+        $channelId = trim((string)($cfg['company_router_channel_id'] ?? ''));
+        $secret = trim((string)($cfg['company_router_secret'] ?? ''));
+
+        if ($routerUrl !== '' && $channelId !== '' && $secret !== '') {
+            $endpoint = $routerUrl . '/api.php?op=company/lookup';
+            $payload = json_encode(['nip' => $rawNip, 'country' => $country, 'refresh' => $refresh], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '{}';
+            $post = $routerPoster ?? static fn (string $u, string $cid, string $sec, string $raw): array => self::postRouterJson($u, $cid, $sec, $raw, !empty($cfg['allow_loopback']));
+            $res = $post($endpoint, $channelId, $secret, $payload);
+            $code = (int)($res['status'] ?? 0);
+            $decoded = json_decode((string)($res['body'] ?? ''), true);
+            if ($code === 200 && is_array($decoded) && !empty($decoded['ok']) && is_array($decoded['company'] ?? null)) {
+                $company = $decoded['company'];
+                $company['via'] = 'api.prototypowanie.pl';
+                return $company;
+            }
+            if (in_array($code, [404, 422], true) && is_array($decoded) && !empty($decoded['error'])) {
+                throw new RuntimeException((string)$decoded['error'], $code);
+            }
+        }
+
+        $company = self::lookup($rawNip, $country, $localFetcher);
+        $company['via'] = ($routerUrl !== '' && $secret !== '') ? 'local-fallback' : 'local-direct';
+        return $company;
+    }
 }

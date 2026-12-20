@@ -77,8 +77,8 @@ UNAUTH_NIP="$(curl -4 --max-time 10 -so /dev/null -w '%{http_code}' 'https://use
 test "${UNAUTH_NIP}" = "401"
 echo "unauth /api.php?op=nip/lookup -> HTTP ${UNAUTH_NIP}"
 
-echo "=== Verifying live MF Wykaz VAT NIP lookup from Plesk ==="
-ssh -o BatchMode=yes "${PLESK_HOST}" "/opt/plesk/php/8.3/bin/php -r 'require \"${APP_LIB_DIR}/NipLookup.php\"; \$r = Oqlos\\User\\NipLookup::lookup(\"5260250274\", \"PL\"); if ((\$r[\"source\"] ?? \"\") !== \"mf-wykaz-vat\" || !str_contains(strtoupper((string)(\$r[\"name\"] ?? \"\")), \"MINISTERSTWO\")) { exit(1); } echo \"MF_NIP_OK \" . \$r[\"nip\"] . \" -> \" . \$r[\"name\"] . \"\n\";'"
+echo "=== Verifying live central NIP cache/router flow (user.oqlos.com -> api.prototypowanie.pl) ==="
+ssh -o BatchMode=yes "${PLESK_HOST}" "/opt/plesk/php/8.3/bin/php -r 'require \"${APP_LIB_DIR}/UserConfig.php\"; require \"${APP_LIB_DIR}/NipLookup.php\"; \$cfg = Oqlos\\User\\UserConfig::load(); \$r1 = Oqlos\\User\\NipLookup::lookupViaRouter(\$cfg, \"5260250274\", \"PL\"); \$r2 = Oqlos\\User\\NipLookup::lookupViaRouter(\$cfg, \"5260250274\", \"PL\"); if ((\$r1[\"via\"] ?? \"\") !== \"api.prototypowanie.pl\" || (\$r2[\"via\"] ?? \"\") !== \"api.prototypowanie.pl\" || empty(\$r2[\"cache\"][\"hit\"]) || !str_contains(strtoupper((string)(\$r2[\"name\"] ?? \"\")), \"MINISTERSTWO\")) { fwrite(STDERR, json_encode([\$r1, \$r2]) . \"\n\"); exit(1); } echo \"CENTRAL_NIP_ROUTER_OK \" . \$r2[\"nip\"] . \" -> \" . \$r2[\"name\"] . \" (cache_hit=\" . (!empty(\$r2[\"cache\"][\"hit\"]) ? \"true\" : \"false\") . \", via=\" . \$r2[\"via\"] . \")\n\";'"
 
 AUTH_LOC="$(curl -4 --max-time 10 -s -o /dev/null -D - 'https://user.oqlos.com/api.php?op=auth/login&plan=oqlos-hardware-rig' | awk '/^[Ll]ocation:/{print $2}' | tr -d '\r')"
 echo "auth redirect -> ${AUTH_LOC}"
