@@ -11,7 +11,9 @@ require_once $libDir . '/UserCatalog.php';
 require_once $libDir . '/UserAuth.php';
 require_once $libDir . '/UserStore.php';
 require_once $libDir . '/PayClient.php';
+require_once $libDir . '/NipLookup.php';
 
+use Oqlos\User\NipLookup;
 use Oqlos\User\PayClient;
 use Oqlos\User\UserAuth;
 use Oqlos\User\UserCatalog;
@@ -81,6 +83,24 @@ try {
     }
 
     $actor = UserAuth::requireUser();
+
+    if ($op === 'nip/lookup') {
+        if ($method === 'GET') {
+            $nip = (string)($_GET['nip'] ?? '');
+            $country = (string)($_GET['country'] ?? 'PL');
+        } elseif ($method === 'POST') {
+            UserAuth::requireCsrf();
+            $raw = (string)file_get_contents('php://input', false, null, 0, 16384);
+            $body = json_decode($raw, true);
+            $nip = is_array($body) ? (string)($body['nip'] ?? '') : '';
+            $country = is_array($body) ? (string)($body['country'] ?? 'PL') : 'PL';
+        } else {
+            $sendJson(405, ['ok' => false, 'error' => 'Wymagana metoda GET lub POST.']);
+        }
+        $company = NipLookup::lookup($nip, $country);
+        $sendJson(200, ['ok' => true, 'company' => $company]);
+    }
+
     $store = new UserStore((string)$cfg['db_path']);
 
     if ($op === 'orders' && $method === 'GET') {

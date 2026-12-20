@@ -83,12 +83,17 @@ final class UserRenderer
                     . '<div id="supportWrap" style="margin-top:8px"><label style="display:flex;gap:8px;align-items:center;text-transform:none;color:var(--text);font-weight:500"><input id="supportCheck" type="checkbox" style="width:auto"> Dodatkowe wsparcie roczne (+1 800 PLN netto)</label></div>'
                     . '<label for="tenantSlug">Docelowa nazwa stanowiska / tenanta</label>'
                     . '<input id="tenantSlug" placeholder="np. lab01.firma.pl">'
-                    . '<label for="buyerName">Nazwa firmy / nabywcy</label>'
-                    . '<input id="buyerName" placeholder="np. Laboratorium Pomiarowe Sp. z o.o.">'
                     . '<div class="row">'
                     . '<div><label for="buyerCountry">Kraj (ISO-2)</label><input id="buyerCountry" value="PL" maxlength="2"></div>'
-                    . '<div><label for="buyerNip">NIP / VAT-UE</label><input id="buyerNip" placeholder="np. PL1234567890"></div>'
+                    . '<div><label for="buyerNip">NIP / VAT-UE</label>'
+                    . '<div style="display:flex;gap:8px;align-items:center">'
+                    . '<input id="buyerNip" placeholder="np. 5260250274 lub DE123456789">'
+                    . '<button id="lookupNipBtn" class="btn" type="button" style="white-space:nowrap">Pobierz z API (MF / VIES)</button>'
+                    . '</div></div>'
                     . '</div>'
+                    . '<div id="nipStatus" class="status" style="margin-top:8px">Wpisz NIP (PL) lub VAT-UE i kliknij „Pobierz z API”, aby automatycznie uzupełnić dane firmy.</div>'
+                    . '<label for="buyerName">Nazwa firmy / nabywcy</label>'
+                    . '<input id="buyerName" placeholder="np. Laboratorium Pomiarowe Sp. z o.o.">'
                     . '<label for="buyerAddress">Adres do faktury / dostawy</label>'
                     . '<input id="buyerAddress" placeholder="ul. Przykładowa 1, 00-001 Warszawa">'
                     . '<div id="vatSummary" class="summary"></div>'
@@ -207,12 +212,64 @@ async function submitOrder(mode) {
     formStatus.className = "status err";
   }
 }
+const nipStatus = document.getElementById("nipStatus");
+const lookupNipBtn = document.getElementById("lookupNipBtn");
+const buyerNipInput = document.getElementById("buyerNip");
+const buyerCountryInput = document.getElementById("buyerCountry");
+const buyerNameInput = document.getElementById("buyerName");
+const buyerAddressInput = document.getElementById("buyerAddress");
+
+async function lookupNip() {
+  const nipVal = (buyerNipInput.value || "").trim();
+  const ccVal = (buyerCountryInput.value || "PL").trim().toUpperCase() || "PL";
+  if (!nipVal) {
+    nipStatus.textContent = "Podaj numer NIP lub VAT-UE przed zapytaniem do API.";
+    nipStatus.className = "status err";
+    return;
+  }
+  lookupNipBtn.disabled = true;
+  nipStatus.textContent = "Pobieram dane firmy z rejestru MF / VIES...";
+  nipStatus.className = "status";
+  try {
+    const res = await api("nip/lookup", "POST", { nip: nipVal, country: ccVal });
+    const c = res.company || {};
+    if (c.country) buyerCountryInput.value = c.country;
+    if (c.nip) buyerNipInput.value = c.country && c.country !== "PL" ? (c.vat_id || c.nip) : c.nip;
+    if (c.name) buyerNameInput.value = c.name;
+    if (c.address) buyerAddressInput.value = c.address;
+    updatePreview();
+    const parts = [c.name || c.vat_id || c.nip];
+    if (c.vat_status) parts.push("VAT: " + c.vat_status);
+    if (c.source) parts.push("źródło: " + c.source);
+    nipStatus.textContent = "Zweryfikowano (" + parts.join(" · ") + ").";
+    nipStatus.className = "status ok";
+  } catch (e) {
+    nipStatus.textContent = e.message;
+    nipStatus.className = "status err";
+  } finally {
+    lookupNipBtn.disabled = false;
+  }
+}
+
 if (INITIAL_PLAN && PACKAGES.some(p => p.id === INITIAL_PLAN)) planSelect.value = INITIAL_PLAN;
 ["change", "input"].forEach(ev => {
   planSelect.addEventListener(ev, updatePreview);
   supportCheck.addEventListener(ev, updatePreview);
-  document.getElementById("buyerCountry").addEventListener(ev, updatePreview);
-  document.getElementById("buyerNip").addEventListener(ev, updatePreview);
+  buyerCountryInput.addEventListener(ev, updatePreview);
+  buyerNipInput.addEventListener(ev, updatePreview);
+});
+lookupNipBtn.addEventListener("click", lookupNip);
+buyerNipInput.addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter") {
+    ev.preventDefault();
+    lookupNip();
+  }
+});
+buyerNipInput.addEventListener("blur", () => {
+  const clean = (buyerNipInput.value || "").replace(/[\s.\-\/]+/g, "");
+  if (clean.length >= 10 && !(buyerNameInput.value || "").trim()) {
+    lookupNip();
+  }
 });
 document.getElementById("createProformaBtn").addEventListener("click", () => submitOrder("proforma"));
 document.getElementById("createPayBtn").addEventListener("click", () => submitOrder("checkout"));

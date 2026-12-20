@@ -10,6 +10,7 @@ validate:
 	php -l app/lib/UserAuth.php
 	php -l app/lib/UserStore.php
 	php -l app/lib/PayClient.php
+	php -l app/lib/NipLookup.php
 	php -l app/lib/UserRenderer.php
 	php -l app/public/index.php
 	php -l app/public/auth-callback.php

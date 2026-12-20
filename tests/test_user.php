@@ -7,8 +7,10 @@ require_once dirname(__DIR__) . '/app/lib/UserCatalog.php';
 require_once dirname(__DIR__) . '/app/lib/UserAuth.php';
 require_once dirname(__DIR__) . '/app/lib/UserStore.php';
 require_once dirname(__DIR__) . '/app/lib/PayClient.php';
+require_once dirname(__DIR__) . '/app/lib/NipLookup.php';
 require_once dirname(__DIR__) . '/app/lib/UserRenderer.php';
 
+use Oqlos\User\NipLookup;
 use Oqlos\User\PayClient;
 use Oqlos\User\UserAuth;
 use Oqlos\User\UserCatalog;
@@ -118,9 +120,62 @@ try {
     $ent = json_decode((string)$paid['entitlement_json'], true);
     assertTrue(is_array($ent) && ($ent['schema'] ?? '') === 'oqlos.entitlement/v1' && !empty($ent['hmac_sha256']), 'oqlos.entitlement/v1 schema & HMAC valid');
 
-    // 4. HTML renderer smoke test
+    // 4. NIP lookup unit tests (checksum, MF Wykaz VAT, PL fallback to VIES, EU VIES '---' trim) + HTML renderer smoke test
+    assertTrue(NipLookup::validatePlChecksum('5260250274'), 'valid PL NIP checksum accepted');
+    assertTrue(!NipLookup::validatePlChecksum('1234567890'), 'invalid PL NIP checksum rejected');
+    assertTrue(!NipLookup::validatePlChecksum('5250001009'), 'mod-10 invalid PL NIP rejected');
+
+    $mfCalled = '';
+    $mfCompany = NipLookup::lookup('PL 526-025-02-74', 'PL', function (string $url) use (&$mfCalled): array {
+        $mfCalled = $url;
+        return [
+            'status' => 200,
+            'body' => json_encode([
+                'result' => [
+                    'subject' => [
+                        'name' => 'MINISTERSTWO FINANSÓW',
+                        'nip' => '5260250274',
+                        'statusVat' => 'Czynny',
+                        'regon' => '000002217',
+                        'krs' => '',
+                        'residenceAddress' => 'ŚWIĘTOKRZYSKA 12, 00-916 WARSZAWA',
+                    ],
+                ],
+            ]),
+            'error' => '',
+        ];
+    });
+    assertTrue(str_starts_with($mfCalled, 'https://wykazpodatnikowvat.mf.gov.pl/api/search/nip/5260250274?date='), 'MF lookup calls wykazpodatnikowvat.mf.gov.pl');
+    assertTrue($mfCompany['source'] === 'mf-wykaz-vat' && $mfCompany['name'] === 'MINISTERSTWO FINANSÓW', 'MF company parsed');
+
+    $fallbackUrls = [];
+    $plFallback = NipLookup::lookup('5260250274', 'PL', function (string $url) use (&$fallbackUrls): array {
+        $fallbackUrls[] = $url;
+        if (str_contains($url, 'wykazpodatnikowvat.mf.gov.pl')) {
+            return ['status' => 503, 'body' => '', 'error' => 'upstream 503'];
+        }
+        return [
+            'status' => 200,
+            'body' => json_encode(['isValid' => true, 'name' => 'MINISTERSTWO FINANSÓW', 'address' => "ŚWIĘTOKRZYSKA 12\n00-916 WARSZAWA"]),
+            'error' => '',
+        ];
+    });
+    assertTrue(count($fallbackUrls) === 2 && $plFallback['source'] === 'eu-vies', 'PL falls back to EU VIES when MF fails');
+
+    $deCompany = NipLookup::lookup('DE129274202', 'DE', function (string $url): array {
+        assertTrue(str_ends_with($url, '/ms/DE/vat/129274202'), 'DE lookup hits EU VIES');
+        return [
+            'status' => 200,
+            'body' => json_encode(['isValid' => true, 'name' => '---', 'address' => '---']),
+            'error' => '',
+        ];
+    });
+    assertTrue($deCompany['valid'] === true && $deCompany['name'] === '' && $deCompany['address'] === '', 'VIES placeholder --- stripped');
+
     $html = UserRenderer::render($cfg, $pkgs, null, 'csrf123', 'oqlos-hardware-rig');
     assertTrue(str_contains($html, 'user.oqlos.com') && str_contains($html, 'Zaloguj przez PersonAuth'), 'unauthenticated HTML renders login CTA');
+    $authHtml = UserRenderer::render($cfg, $pkgs, ['sub' => 'pa_1', 'email' => 'u@example.com'], 'csrf123', 'oqlos-hardware-rig');
+    assertTrue(str_contains($authHtml, 'id="lookupNipBtn"') && str_contains($authHtml, 'id="nipStatus"'), 'authenticated form renders NIP lookup UI');
 
     // 5. HTTP smoke tests
     $port = 18993;
@@ -156,6 +211,9 @@ try {
         $ctx = stream_context_create(['http' => ['ignore_errors' => true]]);
         @file_get_contents("http://127.0.0.1:{$port}/api.php?op=orders", false, $ctx);
         assertTrue(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated orders returns 401');
+
+        @file_get_contents("http://127.0.0.1:{$port}/api.php?op=nip/lookup&nip=5260250274", false, $ctx);
+        assertTrue(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated nip/lookup returns 401');
 
         @file_get_contents("http://127.0.0.1:{$port}/", false, $ctx);
         $userHdrs = strtolower(implode("\n", $http_response_header ?? []));

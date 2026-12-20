@@ -1,0 +1,213 @@
+<?php
+// SPDX-License-Identifier: Apache-2.0
+declare(strict_types=1);
+
+namespace Oqlos\User;
+
+use RuntimeException;
+
+/**
+ * NIP / VAT-UE company lookup using Polish MF Wykaz Podatników VAT and EU VIES REST API.
+ */
+final class NipLookup
+{
+    public const MF_WYKAZ_BASE = 'https://wykazpodatnikowvat.mf.gov.pl/api/search/nip/';
+    public const VIES_BASE = 'https://ec.europa.eu/taxation_customs/vies/rest-api/ms/';
+
+    public static function validatePlChecksum(string $digits): bool
+    {
+        if (preg_match('/^[0-9]{10}$/', $digits) !== 1) {
+            return false;
+        }
+        $weights = [6, 5, 7, 2, 3, 4, 5, 6, 7];
+        $sum = 0;
+        for ($i = 0; $i < 9; $i++) {
+            $sum += ((int)$digits[$i]) * $weights[$i];
+        }
+        $mod = $sum % 11;
+        return $mod !== 10 && $mod === (int)$digits[9];
+    }
+
+    public static function normalize(string $rawNip, string $country = 'PL'): array
+    {
+        $clean = strtoupper((string)preg_replace('/[\s.\-\/]+/', '', trim($rawNip)));
+        $cc = strtoupper(trim($country));
+        if ($cc === '' || preg_match('/^[A-Z]{2}$/', $cc) !== 1) {
+            $cc = 'PL';
+        }
+        if ($clean === '') {
+            throw new RuntimeException('Podaj numer NIP lub VAT-UE przed wyszukaniem.', 422);
+        }
+
+        if (preg_match('/^([A-Z]{2})([A-Z0-9]{6,14})$/', $clean, $m) === 1) {
+            $prefix = $m[1];
+            $number = $m[2];
+            $isoCountry = $prefix === 'EL' ? 'GR' : $prefix;
+        } else {
+            $isoCountry = $cc;
+            $number = $clean;
+        }
+
+        if ($isoCountry === 'PL') {
+            if (!self::validatePlChecksum($number)) {
+                throw new RuntimeException('Nieprawidłowy polski numer NIP (błędna suma kontrolna lub długość).', 422);
+            }
+            return [
+                'country' => 'PL',
+                'vies_country' => 'PL',
+                'number' => $number,
+                'vat_id' => 'PL' . $number,
+            ];
+        }
+
+        if (preg_match('/^[A-Z0-9]{6,14}$/', $number) !== 1) {
+            throw new RuntimeException('Nieprawidłowy format numeru VAT-UE.', 422);
+        }
+        return [
+            'country' => $isoCountry,
+            'vies_country' => $isoCountry === 'GR' ? 'EL' : $isoCountry,
+            'number' => $number,
+            'vat_id' => $isoCountry . $number,
+        ];
+    }
+
+    public static function parseMfResponse(array $decoded, string $nip): ?array
+    {
+        $subject = $decoded['result']['subject'] ?? null;
+        if (!is_array($subject) || empty($subject['name'])) {
+            return null;
+        }
+        $address = trim((string)($subject['workingAddress'] ?? ''));
+        if ($address === '') {
+            $address = trim((string)($subject['residenceAddress'] ?? ''));
+        }
+        return [
+            'found' => true,
+            'valid' => true,
+            'source' => 'mf-wykaz-vat',
+            'country' => 'PL',
+            'nip' => $nip,
+            'vat_id' => 'PL' . $nip,
+            'name' => trim((string)$subject['name']),
+            'address' => $address,
+            'vat_status' => trim((string)($subject['statusVat'] ?? '')),
+            'regon' => trim((string)($subject['regon'] ?? '')),
+            'krs' => trim((string)($subject['krs'] ?? '')),
+        ];
+    }
+
+    private static function cleanViesField(mixed $value): string
+    {
+        $str = trim((string)$value);
+        if ($str === '' || $str === '---') {
+            return '';
+        }
+        $normalized = preg_replace('/\r?\n+/', ', ', $str);
+        return trim((string)$normalized, " \t,");
+    }
+
+    public static function parseViesResponse(array $decoded, string $isoCountry, string $number): array
+    {
+        $isValid = !empty($decoded['isValid']);
+        return [
+            'found' => $isValid,
+            'valid' => $isValid,
+            'source' => 'eu-vies',
+            'country' => $isoCountry,
+            'nip' => $number,
+            'vat_id' => $isoCountry . $number,
+            'name' => self::cleanViesField($decoded['name'] ?? ''),
+            'address' => self::cleanViesField($decoded['address'] ?? ''),
+            'vat_status' => $isValid ? 'VAT-UE aktywny' : 'Nieaktywny w VIES',
+        ];
+    }
+
+    public static function httpGet(string $url): array
+    {
+        if (!extension_loaded('curl')) {
+            throw new RuntimeException('Brak rozszerzenia cURL w PHP.', 500);
+        }
+        $ch = curl_init($url);
+        if ($ch === false) {
+            throw new RuntimeException('Nie można zainicjalizować żądania HTTP dla API NIP.', 500);
+        }
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_CONNECTTIMEOUT => 4,
+            CURLOPT_TIMEOUT => 9,
+            CURLOPT_HTTPHEADER => [
+                'Accept: application/json',
+                'User-Agent: oqlos-user-portal/1.0',
+            ],
+        ]);
+        $body = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        $err = $body === false ? curl_error($ch) : '';
+        curl_close($ch);
+        return [
+            'status' => $code,
+            'body' => is_string($body) ? $body : '',
+            'error' => $err,
+        ];
+    }
+
+    public static function lookup(string $rawNip, string $country = 'PL', ?callable $fetcher = null): array
+    {
+        $norm = self::normalize($rawNip, $country);
+        $fetch = $fetcher ?? [self::class, 'httpGet'];
+
+        if ($norm['country'] === 'PL') {
+            $mfUrl = self::MF_WYKAZ_BASE . rawurlencode($norm['number']) . '?date=' . gmdate('Y-m-d');
+            $mfRes = $fetch($mfUrl);
+            $mfStatus = (int)($mfRes['status'] ?? 0);
+            $mfJson = json_decode((string)($mfRes['body'] ?? ''), true);
+
+            if ($mfStatus === 200 && is_array($mfJson)) {
+                $parsed = self::parseMfResponse($mfJson, $norm['number']);
+                if ($parsed !== null) {
+                    return $parsed;
+                }
+            } elseif ($mfStatus === 400 && is_array($mfJson) && !empty($mfJson['message'])) {
+                throw new RuntimeException('MF Wykaz VAT: ' . (string)$mfJson['message'], 422);
+            }
+
+            // Fallback to EU VIES when MF returns null subject or transient failure/timeout
+            $viesUrl = self::VIES_BASE . 'PL/vat/' . rawurlencode($norm['number']);
+            $viesRes = $fetch($viesUrl);
+            $viesStatus = (int)($viesRes['status'] ?? 0);
+            $viesJson = json_decode((string)($viesRes['body'] ?? ''), true);
+            if ($viesStatus === 200 && is_array($viesJson)) {
+                $vies = self::parseViesResponse($viesJson, 'PL', $norm['number']);
+                if (!empty($vies['valid'])) {
+                    return $vies;
+                }
+                throw new RuntimeException('Nie znaleziono aktywnej firmy dla NIP ' . $norm['number'] . ' w bazie MF ani VIES.', 404);
+            }
+
+            if ($mfStatus === 200) {
+                throw new RuntimeException('Podmiot o NIP ' . $norm['number'] . ' nie figuruje w Wykazie Podatników VAT MF ani w VIES.', 404);
+            }
+            $detail = trim((string)($mfRes['error'] ?? ''));
+            throw new RuntimeException('Rejestr NIP MF / VIES jest chwilowo niedostępny' . ($detail !== '' ? ' (' . $detail . ')' : '') . '.', 502);
+        }
+
+        $viesUrl = self::VIES_BASE . rawurlencode($norm['vies_country']) . '/vat/' . rawurlencode($norm['number']);
+        $viesRes = $fetch($viesUrl);
+        $viesStatus = (int)($viesRes['status'] ?? 0);
+        $viesJson = json_decode((string)($viesRes['body'] ?? ''), true);
+        if ($viesStatus !== 200 || !is_array($viesJson)) {
+            $detail = trim((string)($viesRes['error'] ?? ''));
+            throw new RuntimeException('API EU VIES zwróciło błąd połączenia' . ($detail !== '' ? ' (' . $detail . ')' : '') . '.', 502);
+        }
+        $vies = self::parseViesResponse($viesJson, $norm['country'], $norm['number']);
+        if (empty($vies['valid'])) {
+            throw new RuntimeException('Numer VAT-UE ' . $norm['vat_id'] . ' nie jest aktywny w systemie VIES.', 404);
+        }
+        return $vies;
+    }
+}

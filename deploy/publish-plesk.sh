@@ -51,6 +51,7 @@ ssh -o BatchMode=yes "${PLESK_HOST}" "
   \"\${PHP_BIN}\" -l ${APP_LIB_DIR}/UserAuth.php
   \"\${PHP_BIN}\" -l ${APP_LIB_DIR}/UserStore.php
   \"\${PHP_BIN}\" -l ${APP_LIB_DIR}/PayClient.php
+  \"\${PHP_BIN}\" -l ${APP_LIB_DIR}/NipLookup.php
   \"\${PHP_BIN}\" -l ${APP_LIB_DIR}/UserRenderer.php
   \"\${PHP_BIN}\" -l ${HTTPDOCS_DIR}/index.php
   \"\${PHP_BIN}\" -l ${HTTPDOCS_DIR}/auth-callback.php
@@ -72,6 +73,12 @@ curl -4 --max-time 10 -sf https://user.oqlos.com/api.php?op=catalog | python3 -c
 UNAUTH_CODE="$(curl -4 --max-time 10 -so /dev/null -w '%{http_code}' https://user.oqlos.com/api.php?op=orders)"
 test "${UNAUTH_CODE}" = "401"
 echo "unauth /api.php?op=orders -> HTTP ${UNAUTH_CODE}"
+UNAUTH_NIP="$(curl -4 --max-time 10 -so /dev/null -w '%{http_code}' 'https://user.oqlos.com/api.php?op=nip/lookup&nip=5260250274')"
+test "${UNAUTH_NIP}" = "401"
+echo "unauth /api.php?op=nip/lookup -> HTTP ${UNAUTH_NIP}"
+
+echo "=== Verifying live MF Wykaz VAT NIP lookup from Plesk ==="
+ssh -o BatchMode=yes "${PLESK_HOST}" "/opt/plesk/php/8.3/bin/php -r 'require \"${APP_LIB_DIR}/NipLookup.php\"; \$r = Oqlos\\User\\NipLookup::lookup(\"5260250274\", \"PL\"); if ((\$r[\"source\"] ?? \"\") !== \"mf-wykaz-vat\" || !str_contains(strtoupper((string)(\$r[\"name\"] ?? \"\")), \"MINISTERSTWO\")) { exit(1); } echo \"MF_NIP_OK \" . \$r[\"nip\"] . \" -> \" . \$r[\"name\"] . \"\n\";'"
 
 AUTH_LOC="$(curl -4 --max-time 10 -s -o /dev/null -D - 'https://user.oqlos.com/api.php?op=auth/login&plan=oqlos-hardware-rig' | awk '/^[Ll]ocation:/{print $2}' | tr -d '\r')"
 echo "auth redirect -> ${AUTH_LOC}"
