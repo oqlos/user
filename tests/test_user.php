@@ -1,0 +1,171 @@
+<?php
+// SPDX-License-Identifier: Apache-2.0
+declare(strict_types=1);
+
+require_once dirname(__DIR__) . '/app/lib/UserConfig.php';
+require_once dirname(__DIR__) . '/app/lib/UserCatalog.php';
+require_once dirname(__DIR__) . '/app/lib/UserAuth.php';
+require_once dirname(__DIR__) . '/app/lib/UserStore.php';
+require_once dirname(__DIR__) . '/app/lib/PayClient.php';
+require_once dirname(__DIR__) . '/app/lib/UserRenderer.php';
+
+use Oqlos\User\PayClient;
+use Oqlos\User\UserAuth;
+use Oqlos\User\UserCatalog;
+use Oqlos\User\UserConfig;
+use Oqlos\User\UserRenderer;
+use Oqlos\User\UserStore;
+
+function assertTrue(bool $cond, string $msg): void
+{
+    if (!$cond) {
+        fwrite(STDERR, "FAIL: {$msg}\n");
+        exit(1);
+    }
+}
+
+$tmpDir = sys_get_temp_dir() . '/oqlos-user-test-' . bin2hex(random_bytes(4));
+if (!mkdir($tmpDir, 0700, true)) {
+    fwrite(STDERR, "FAIL: cannot create temp dir\n");
+    exit(1);
+}
+
+try {
+    // 1. Config & catalog sync fallback + live versions.json sync
+    $versionsFile = $tmpDir . '/versions.json';
+    $customProfile = [
+        'schema' => 'dsllm.oqlos-page/2',
+        'revision' => 2,
+        'packages' => [
+            ['id' => 'oqlos-lab-start', 'name' => 'OqlOS Lab Start', 'summary' => 'Test', 'price' => '3 900 PLN', 'unit' => '/ netto', 'featured' => false, 'enabled' => true],
+            ['id' => 'oqlos-hardware-rig', 'name' => 'OqlOS Hardware Rig', 'summary' => 'Test', 'price' => '7 900 PLN', 'unit' => '/ netto', 'featured' => true, 'enabled' => true],
+            ['id' => 'oqlos-dsllm-studio', 'name' => 'DSLLM Studio & Plesk', 'summary' => 'Test', 'price' => '12 900 PLN', 'unit' => '/ netto', 'featured' => false, 'enabled' => true],
+            ['id' => 'oqlos-enterprise-gxp', 'name' => 'Enterprise / ISO 17025 & GxP', 'summary' => 'Test', 'price' => 'Indywidualnie', 'unit' => '/ lab', 'featured' => false, 'enabled' => true],
+        ],
+    ];
+    file_put_contents($versionsFile, json_encode(['versions' => [['revision' => 2, 'profile' => $customProfile]]]));
+    $cfgFile = $tmpDir . '/user.config.php';
+    file_put_contents($cfgFile, "<?php return " . var_export([
+        'db_path' => $tmpDir . '/orders.sqlite',
+        'dsl_versions_file' => $versionsFile,
+        'merchant_secret' => 'test-merchant-secret',
+        'entitlement_secret' => 'test-entitlement-secret',
+    ], true) . ";\n");
+    putenv('OQLOS_USER_CONFIG=' . $cfgFile);
+    $cfg = UserConfig::load();
+    $pkgs = UserCatalog::packages($cfg);
+    assertTrue(count($pkgs) === 4, 'four packages loaded from versions.json');
+    $rig = UserCatalog::findPackage($cfg, 'oqlos-hardware-rig');
+    assertTrue($rig !== null && $rig['net_minor'] === 790000 && $rig['supports_addon_support'] === true, 'hardware rig parsed to 790000 groszy');
+
+    // 2. B2B VAT calculations
+    $vatPl = UserCatalog::computeVat(790000, 'PL', 'PL1234567890');
+    assertTrue($vatPl['vat_bps'] === 2300 && $vatPl['vat_minor'] === 181700 && $vatPl['gross_minor'] === 971700, 'PL 23% VAT exact');
+    $vatEu = UserCatalog::computeVat(790000, 'DE', 'DE123456789');
+    assertTrue($vatEu['vat_bps'] === 0 && $vatEu['gross_minor'] === 790000, 'DE VAT-UE 0% Reverse Charge');
+    $vatUs = UserCatalog::computeVat(790000, 'US', '');
+    assertTrue($vatUs['vat_bps'] === 0 && $vatUs['gross_minor'] === 790000, 'Non-EU export 0%');
+
+    // 3. Order creation, customer isolation, Proforma, HMAC webhook -> signed entitlement
+    $store = new UserStore((string)$cfg['db_path']);
+    $actorA = ['sub' => 'usr_alpha', 'email' => 'alpha@example.com'];
+    $actorB = ['sub' => 'usr_beta', 'email' => 'beta@example.com'];
+
+    $order = $store->createOrder($actorA, $rig, [
+        'buyer_name' => 'Lab Alpha Sp. z o.o.',
+        'buyer_nip' => 'PL1234567890',
+        'buyer_country' => 'PL',
+        'buyer_address' => 'ul. Testowa 1',
+        'tenant_slug' => 'lab01.alpha.pl',
+        'add_support' => true,
+    ]);
+    assertTrue($order['net_minor'] === 970000 && $order['status'] === 'created', 'order created with support addon (9700 PLN net)');
+
+    $isolated = false;
+    try {
+        $store->issueProforma($order['id'], $actorB['sub']);
+    } catch (\RuntimeException $e) {
+        $isolated = ($e->getCode() === 404);
+    }
+    assertTrue($isolated, 'cross-customer proforma access rejected with 404');
+
+    $proforma = $store->issueProforma($order['id'], $actorA['sub']);
+    assertTrue($proforma['status'] === 'awaiting_transfer' && str_starts_with($proforma['payment_reference'], 'OQL-'), 'B2B proforma issued');
+
+    // Signed webhook test
+    $webhookBody = (string)json_encode([
+        'event' => 'payment.paid',
+        'session' => [
+            'id' => 'pay_test_123',
+            'external_order_id' => $order['id'],
+            'status' => 'paid',
+            'provider' => 'stripe_sandbox',
+            'is_live' => false,
+            'gross_minor' => $proforma['gross_minor'],
+            'currency' => 'PLN',
+            'payment_reference' => 'ch_test_001',
+            'receipt_sha256' => hash('sha256', 'receipt-1'),
+        ],
+    ]);
+    $ts = (string)time();
+    $sig = PayClient::signPayload($ts, $webhookBody, 'test-merchant-secret');
+    $verified = PayClient::verifyWebhook([
+        'HTTP_X_OQLOS_PAY_TIMESTAMP' => $ts,
+        'HTTP_X_OQLOS_PAY_SIGNATURE' => $sig,
+    ], $webhookBody, 'test-merchant-secret');
+    $paid = $store->applyPaymentSession((array)$verified['session'], 'test-entitlement-secret');
+    assertTrue($paid['status'] === 'paid' && !empty($paid['entitlement_json']), 'webhook transitions order to paid with entitlement');
+    $ent = json_decode((string)$paid['entitlement_json'], true);
+    assertTrue(is_array($ent) && ($ent['schema'] ?? '') === 'oqlos.entitlement/v1' && !empty($ent['hmac_sha256']), 'oqlos.entitlement/v1 schema & HMAC valid');
+
+    // 4. HTML renderer smoke test
+    $html = UserRenderer::render($cfg, $pkgs, null, 'csrf123', 'oqlos-hardware-rig');
+    assertTrue(str_contains($html, 'user.oqlos.com') && str_contains($html, 'Zaloguj przez PersonAuth'), 'unauthenticated HTML renders login CTA');
+
+    // 5. HTTP smoke tests
+    $port = 18993;
+    $pubDir = dirname(__DIR__) . '/app/public';
+    $libDir = dirname(__DIR__) . '/app/lib';
+    $cmd = sprintf(
+        'OQLOS_USER_CONFIG=%s OQLOS_USER_LIB_DIR=%s php -S 127.0.0.1:%d -t %s >/dev/null 2>&1 & echo $!',
+        escapeshellarg($cfgFile),
+        escapeshellarg($libDir),
+        $port,
+        escapeshellarg($pubDir)
+    );
+    $pid = (int)trim((string)shell_exec($cmd));
+    assertTrue($pid > 0, 'built-in PHP server started');
+    try {
+        $ready = false;
+        for ($i = 0; $i < 30; $i++) {
+            usleep(100000);
+            $h = @file_get_contents("http://127.0.0.1:{$port}/api.php?op=healthz");
+            if (is_string($h) && str_contains($h, '"oqlos-user"')) {
+                $ready = true;
+                break;
+            }
+        }
+        assertTrue($ready, 'healthz responded ok:true');
+
+        $cat = json_decode((string)@file_get_contents("http://127.0.0.1:{$port}/api.php?op=catalog"), true);
+        assertTrue(is_array($cat) && count($cat['packages'] ?? []) === 4, 'catalog endpoint returns 4 packages');
+
+        $sess = json_decode((string)@file_get_contents("http://127.0.0.1:{$port}/api.php?op=session"), true);
+        assertTrue(is_array($sess) && $sess['authenticated'] === false && !empty($sess['csrf']), 'session reports unauthenticated + csrf');
+
+        $ctx = stream_context_create(['http' => ['ignore_errors' => true]]);
+        @file_get_contents("http://127.0.0.1:{$port}/api.php?op=orders", false, $ctx);
+        assertTrue(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated orders returns 401');
+    } finally {
+        if ($pid > 0) {
+            shell_exec("kill {$pid} 2>/dev/null || true");
+        }
+    }
+
+    echo "PASS oqlos-user catalog sync, B2B VAT, proforma, HMAC webhook, entitlement, and HTTP API\n";
+} finally {
+    foreach (glob($tmpDir . '/*') ?: [] as $f) {
+        @unlink($f);
+    }
+    @rmdir($tmpDir);
+}

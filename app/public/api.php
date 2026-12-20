@@ -1,0 +1,185 @@
+<?php
+// SPDX-License-Identifier: Apache-2.0
+declare(strict_types=1);
+
+$libDir = getenv('OQLOS_USER_LIB_DIR') ?: (is_dir(dirname(__DIR__) . '/oqlos-user-app/lib')
+    ? dirname(__DIR__) . '/oqlos-user-app/lib'
+    : dirname(__DIR__) . '/lib');
+
+require_once $libDir . '/UserConfig.php';
+require_once $libDir . '/UserCatalog.php';
+require_once $libDir . '/UserAuth.php';
+require_once $libDir . '/UserStore.php';
+require_once $libDir . '/PayClient.php';
+
+use Oqlos\User\PayClient;
+use Oqlos\User\UserAuth;
+use Oqlos\User\UserCatalog;
+use Oqlos\User\UserConfig;
+use Oqlos\User\UserStore;
+
+header('X-Content-Type-Options: nosniff');
+header('Referrer-Policy: no-referrer');
+header('Cache-Control: no-store');
+
+$sendJson = static function (int $status, array $payload): never {
+    http_response_code($status);
+    header('Content-Type: application/json; charset=utf-8');
+    echo json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    exit;
+};
+
+try {
+    $op = (string)($_GET['op'] ?? '');
+    $method = (string)($_SERVER['REQUEST_METHOD'] ?? 'GET');
+    $cfg = UserConfig::load();
+
+    if ($op === 'healthz' && $method === 'GET') {
+        $sendJson(200, ['ok' => true, 'service' => 'oqlos-user', 'schema' => 'oqlos.user/v1']);
+    }
+
+    if ($op === 'catalog' && $method === 'GET') {
+        $sendJson(200, ['ok' => true, 'packages' => UserCatalog::packages($cfg)]);
+    }
+
+    if ($op === 'auth/login' && $method === 'GET') {
+        $plan = trim((string)($_GET['plan'] ?? ''));
+        UserAuth::beginLogin($cfg, $plan);
+    }
+
+    if ($op === 'auth/callback' && $method === 'GET') {
+        $plan = UserAuth::handleCallback($cfg, $_GET);
+        header('Location: ' . ($plan !== '' ? '/?plan=' . rawurlencode($plan) : '/'), true, 302);
+        exit;
+    }
+
+    if ($op === 'session' && $method === 'GET') {
+        $actor = UserAuth::actor();
+        $sendJson(200, [
+            'ok' => true,
+            'authenticated' => $actor !== null,
+            'email' => $actor['email'] ?? null,
+            'csrf' => UserAuth::csrfToken(),
+        ]);
+    }
+
+    if ($op === 'auth/logout' && $method === 'POST') {
+        UserAuth::requireCsrf();
+        UserAuth::logout();
+        $sendJson(200, ['ok' => true]);
+    }
+
+    if ($op === 'pay/webhook') {
+        if ($method !== 'POST') {
+            $sendJson(405, ['ok' => false, 'error' => 'Wymagana metoda POST.']);
+        }
+        $raw = (string)file_get_contents('php://input', false, null, 0, 131072);
+        $decoded = PayClient::verifyWebhook($_SERVER, $raw, (string)$cfg['merchant_secret']);
+        $store = new UserStore((string)$cfg['db_path']);
+        $updated = $store->applyPaymentSession((array)$decoded['session'], (string)$cfg['entitlement_secret']);
+        $sendJson(200, ['ok' => true, 'order_id' => $updated['id'], 'status' => $updated['status']]);
+    }
+
+    $actor = UserAuth::requireUser();
+    $store = new UserStore((string)$cfg['db_path']);
+
+    if ($op === 'orders' && $method === 'GET') {
+        $orders = $store->listByCustomer((string)$actor['sub']);
+        if (!empty($_GET['sync'])) {
+            foreach ($orders as $idx => $ord) {
+                if (!empty($ord['pay_session_id']) && $ord['status'] !== 'paid') {
+                    try {
+                        $ps = PayClient::fetchStatus($cfg, (string)$ord['pay_session_id']);
+                        $orders[$idx] = $store->applyPaymentSession($ps, (string)$cfg['entitlement_secret']);
+                    } catch (\Throwable) {
+                        // Keep stored state if pay server temporarily unreachable.
+                    }
+                }
+            }
+        }
+        $sendJson(200, ['ok' => true, 'items' => $orders]);
+    }
+
+    if ($op === 'orders/entitlement' && $method === 'GET') {
+        $id = trim((string)($_GET['id'] ?? ''));
+        $ord = $store->getOrder($id);
+        if ($ord === null || (string)$ord['customer_sub'] !== (string)$actor['sub']) {
+            $sendJson(404, ['ok' => false, 'error' => 'Nie znaleziono zamówienia.']);
+        }
+        if ((string)$ord['status'] !== 'paid' || empty($ord['entitlement_json'])) {
+            $sendJson(409, ['ok' => false, 'error' => 'Poświadczenie będzie dostępne po opłaceniu zamówienia.']);
+        }
+        header('Content-Type: application/json; charset=utf-8');
+        header('Content-Disposition: attachment; filename="oqlos-entitlement-' . $ord['id'] . '.json"');
+        echo $ord['entitlement_json'];
+        exit;
+    }
+
+    if ($op === 'orders/proforma' && $method === 'POST') {
+        UserAuth::requireCsrf();
+        $raw = (string)file_get_contents('php://input', false, null, 0, 65536);
+        $body = json_decode($raw, true);
+        $orderId = is_array($body) ? trim((string)($body['order_id'] ?? '')) : '';
+        $updated = $store->issueProforma($orderId, (string)$actor['sub']);
+        $sendJson(200, ['ok' => true, 'order' => $updated]);
+    }
+
+    if ($op === 'orders/create' && $method === 'POST') {
+        UserAuth::requireCsrf();
+        $raw = (string)file_get_contents('php://input', false, null, 0, 65536);
+        $body = json_decode($raw, true);
+        if (!is_array($body)) {
+            $sendJson(400, ['ok' => false, 'error' => 'Wymagane poprawne ciało JSON.']);
+        }
+        $planId = trim((string)($body['plan_id'] ?? ''));
+        $pkg = UserCatalog::findPackage($cfg, $planId);
+        if ($pkg === null) {
+            $sendJson(422, ['ok' => false, 'error' => 'Wybrany pakiet nie istnieje.']);
+        }
+        $order = $store->createOrder($actor, $pkg, $body);
+        if ($order['status'] === 'quote_requested') {
+            $sendJson(200, ['ok' => true, 'order' => $order, 'checkout_url' => null]);
+        }
+
+        $mode = (string)($body['payment_mode'] ?? 'proforma');
+        if ($mode === 'proforma' || (string)$cfg['merchant_secret'] === '') {
+            $updated = $store->issueProforma((string)$order['id'], (string)$actor['sub']);
+            $sendJson(200, ['ok' => true, 'order' => $updated, 'checkout_url' => null]);
+        }
+
+        $payResp = PayClient::createSession($cfg, [
+            'external_order_id' => $order['id'],
+            'plan_id' => $order['plan_id'],
+            'plan_name' => $order['plan_name'],
+            'tenant_slug' => $order['tenant_slug'],
+            'currency' => $order['currency'],
+            'amount_minor' => (int)$order['net_minor'],
+            'vat_minor' => (int)$order['vat_minor'],
+            'gross_minor' => (int)$order['gross_minor'],
+            'buyer_email' => $order['customer_email'],
+            'buyer_name' => $order['buyer_name'],
+            'buyer_nip' => $order['buyer_nip'],
+            'buyer_address' => $order['buyer_address'],
+            'buyer_country' => $order['buyer_country'],
+            'return_url' => rtrim((string)$cfg['base_url'], '/') . '/?order=' . rawurlencode((string)$order['id']),
+            'cancel_url' => rtrim((string)$cfg['base_url'], '/') . '/?plan=' . rawurlencode((string)$order['plan_id']),
+            'webhook_url' => rtrim((string)$cfg['base_url'], '/') . '/api.php?op=pay/webhook',
+        ]);
+        $updated = $store->attachCheckout(
+            (string)$order['id'],
+            (string)$payResp['session']['id'],
+            (string)$payResp['checkout_url']
+        );
+        $sendJson(200, [
+            'ok' => true,
+            'order' => $updated,
+            'checkout_url' => (string)$payResp['checkout_url'],
+        ]);
+    }
+
+    $sendJson(404, ['ok' => false, 'error' => 'Nieznana operacja API.']);
+} catch (\Throwable $e) {
+    $code = $e->getCode();
+    $status = (is_int($code) && $code >= 400 && $code < 600) ? $code : 500;
+    $sendJson($status, ['ok' => false, 'error' => $e->getMessage()]);
+}
