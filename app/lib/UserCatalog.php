@@ -89,6 +89,19 @@ final class UserCatalog
         return $pln > 0 ? $pln * 100 : null;
     }
 
+    /**
+     * Pure formatter: renders a minor-unit (grosz) amount as a space-grouped PLN
+     * label, e.g. 1586700 -> "15 867,00 PLN". Negative amounts keep a leading
+     * minus sign, zero renders as "0,00 PLN"; integer math only (no float rounding).
+     */
+    public static function formatPlnMinor(int $minor): string
+    {
+        $zloty = abs(intdiv($minor, 100));
+        $grosz = abs($minor % 100);
+        $grouped = preg_replace('/(?<=\d)(?=(?:\d{3})+$)/', ' ', (string)$zloty) ?? (string)$zloty;
+        return ($minor < 0 ? '-' : '') . $grouped . ',' . sprintf('%02d', $grosz) . ' PLN';
+    }
+
     public static function packages(array $cfg): array
     {
         $rawPackages = null;

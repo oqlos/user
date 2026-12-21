@@ -251,6 +251,19 @@ try {
     $vatUs = UserCatalog::computeVat(790000, 'US', '');
     assertTrue($vatUs['vat_bps'] === 0 && $vatUs['gross_minor'] === 790000, 'Non-EU export 0%');
 
+    // 2b. formatPlnMinor renders minor grosz integers as space-grouped PLN labels
+    assertTrue(UserCatalog::formatPlnMinor(1586700) === '15 867,00 PLN', 'formatPlnMinor space-groups zloty and keeps two grosz decimals');
+    assertTrue(UserCatalog::formatPlnMinor(0) === '0,00 PLN', 'formatPlnMinor renders zero as 0,00 PLN');
+    assertTrue(UserCatalog::formatPlnMinor(390000) === '3 900,00 PLN' && UserCatalog::formatPlnMinor(790000) === '7 900,00 PLN', 'formatPlnMinor renders catalog net prices');
+    assertTrue(UserCatalog::formatPlnMinor($vatPl['gross_minor']) === '9 717,00 PLN', 'formatPlnMinor renders the computed PL gross_minor with grouped zloty');
+    assertTrue(UserCatalog::formatPlnMinor(5) === '0,05 PLN' && UserCatalog::formatPlnMinor(99) === '0,99 PLN' && UserCatalog::formatPlnMinor(100) === '1,00 PLN', 'formatPlnMinor pads sub-zloty amounts with a leading zero');
+    assertTrue(UserCatalog::formatPlnMinor(12345) === '123,45 PLN', 'formatPlnMinor keeps zloty below one thousand ungrouped');
+    assertTrue(UserCatalog::formatPlnMinor(1000000) === '10 000,00 PLN', 'formatPlnMinor groups at every thousands boundary');
+    assertTrue(UserCatalog::formatPlnMinor(-1586700) === '-15 867,00 PLN', 'formatPlnMinor prefixes negative amounts with a minus sign');
+    assertTrue(UserCatalog::formatPlnMinor(-12345) === '-123,45 PLN' && UserCatalog::formatPlnMinor(-5) === '-0,05 PLN', 'formatPlnMinor formats negative grosze without sign bleed into decimals');
+    assertTrue(UserCatalog::formatPlnMinor(PHP_INT_MIN) === '-92 233 720 368 547 758,08 PLN', 'formatPlnMinor survives PHP_INT_MIN without float overflow');
+    assertTrue(UserCatalog::formatPlnMinor(790000) === UserCatalog::formatPlnMinor(790000), 'formatPlnMinor is pure and deterministic');
+
     // 3. Order creation, customer isolation, Proforma, HMAC webhook -> signed entitlement
     $store = new UserStore((string)$cfg['db_path']);
     $actorA = ['sub' => 'usr_alpha', 'email' => 'alpha@example.com'];
