@@ -186,6 +186,23 @@ final class UserCatalog
     }
 
     /**
+     * Pure catalog view: returns only packages whose enabled flag is not explicitly false.
+     *
+     * @param array<string, mixed> $cfg
+     * @return array<int, array<string, mixed>>
+     */
+    public static function findEnabledPackages(array $cfg): array
+    {
+        $enabled = [];
+        foreach (self::packages($cfg) as $pkg) {
+            if (is_array($pkg) && ($pkg['enabled'] ?? true) !== false) {
+                $enabled[] = $pkg;
+            }
+        }
+        return $enabled;
+    }
+
+    /**
      * B2B catalog validation summary: total/priced/quote-only package counts
      * plus min/max net prices in minor units (null when nothing is priced).
      *

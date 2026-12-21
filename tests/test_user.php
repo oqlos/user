@@ -134,6 +134,33 @@ try {
         UserCatalog::summarizePackages([]) === ['total' => 0, 'priced' => 0, 'quote_only' => 0, 'min_net_minor' => null, 'max_net_minor' => null],
         'summarizePackages on empty catalog returns zero counts and null min/max net_minor'
     );
+    // 1a. findEnabledPackages returns only packages with enabled !== false
+    $enabledPkgs = UserCatalog::findEnabledPackages($cfg);
+    assertTrue(
+        count($enabledPkgs) === 4
+        && array_column($enabledPkgs, 'id') === array_column($pkgs, 'id'),
+        'findEnabledPackages returns all four enabled packages in catalog order'
+    );
+    $disabledVersionsFile = $tmpDir . '/versions-disabled.json';
+    file_put_contents($disabledVersionsFile, json_encode(['versions' => [[
+        'revision' => 3,
+        'profile' => [
+            'schema' => 'dsllm.oqlos-page/2',
+            'packages' => [
+                ['id' => 'oqlos-lab-start', 'name' => 'OqlOS Lab Start', 'summary' => 'Test', 'price' => '3 900 PLN', 'unit' => '/ netto', 'featured' => false, 'enabled' => true],
+                ['id' => 'oqlos-legacy-disabled', 'name' => 'OqlOS Legacy Disabled', 'summary' => 'Test', 'price' => '1 000 PLN', 'unit' => '/ netto', 'featured' => false, 'enabled' => false],
+            ],
+        ],
+    ]]]));
+    $cfgDisabled = $cfg;
+    $cfgDisabled['dsl_versions_file'] = $disabledVersionsFile;
+    $enabledFiltered = UserCatalog::findEnabledPackages($cfgDisabled);
+    assertTrue(
+        count($enabledFiltered) === 1
+        && $enabledFiltered[0]['id'] === 'oqlos-lab-start'
+        && !in_array('oqlos-legacy-disabled', array_column($enabledFiltered, 'id'), true),
+        'findEnabledPackages drops packages marked enabled === false'
+    );
     // 1b. Public OpenAPI endpoint (GET op=openapi) documents API without weakening 401 gates
     $apiScript = dirname(__DIR__) . '/app/public/api.php';
     $openapiResp = $invokeLocalPhp($apiScript, ['op' => 'openapi'], ['OQLOS_USER_CONFIG' => $cfgFile], $sessDir);
