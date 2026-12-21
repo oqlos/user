@@ -63,13 +63,25 @@ try {
     $cfg = UserConfig::load();
 
     if ($op === 'healthz' && $method === 'GET') {
-        $sendJson(200, ['ok' => true, 'service' => 'oqlos-user', 'schema' => 'oqlos.user/v1']);
+        $packagesCount = null;
+        try {
+            $packagesCount = count(UserCatalog::packages($cfg));
+        } catch (\Throwable) {
+            // Health endpoint stays available even when catalog sync fails.
+        }
+        $sendJson(200, [
+            'ok' => true,
+            'service' => 'oqlos-user',
+            'schema' => 'oqlos.user/v1',
+            'packages_count' => $packagesCount,
+            'router_enabled' => (bool)PayClient::usesCentralRouter($cfg),
+        ]);
     }
 
     if ($op === 'openapi' && $method === 'GET') {
         $basePath = rtrim((string)($cfg['base_url'] ?? ''), '/');
         $ops = [
-            'healthz' => ['GET', 'public', 'Status usługi oraz wersja schematu oqlos.user/v1.'],
+            'healthz' => ['GET', 'public', 'Status usługi, wersja schematu oqlos.user/v1, liczba pakietów katalogu oraz flaga centralnego routera płatności.'],
             'openapi' => ['GET', 'public', 'Niniejszy dokument opisu API.'],
             'security' => ['GET', 'public', 'Polityka zgłaszania luk bezpieczeństwa (security.txt, RFC 9116).'],
             'catalog' => ['GET', 'public', 'Katalog pakietów OqlOS zsynchronizowany z versions.json.'],

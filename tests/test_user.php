@@ -158,6 +158,31 @@ try {
     }
     $healthResp = $invokeLocalPhp($apiScript, ['op' => 'healthz'], ['OQLOS_USER_CONFIG' => $cfgFile], $sessDir);
     assertTrue($healthResp['status'] === 200 && str_contains((string)$healthResp['body'], '"service":"oqlos-user"'), 'healthz remains public');
+    $healthJson = json_decode((string)$healthResp['body'], true);
+    assertTrue(
+        is_array($healthJson)
+        && ($healthJson['ok'] ?? false) === true
+        && ($healthJson['schema'] ?? '') === 'oqlos.user/v1',
+        'healthz keeps ok=true and schema oqlos.user/v1 alongside the new fields'
+    );
+    assertTrue(
+        is_array($healthJson)
+        && ($healthJson['packages_count'] ?? null) === count($pkgs)
+        && ($healthJson['packages_count'] ?? null) === 4,
+        'healthz reports packages_count matching the versions.json catalog (4 packages)'
+    );
+    assertTrue(
+        is_array($healthJson)
+        && is_bool($healthJson['router_enabled'] ?? null)
+        && $healthJson['router_enabled'] === (bool)PayClient::usesCentralRouter($cfg),
+        'healthz reports router_enabled as a boolean consistent with PayClient::usesCentralRouter'
+    );
+    assertTrue(
+        !str_contains((string)$healthResp['body'], 'test-merchant-secret')
+        && !str_contains((string)$healthResp['body'], 'test-entitlement-secret')
+        && !str_contains((string)$healthResp['body'], 'secret'),
+        'healthz response does not leak configured secrets or secret key names'
+    );
     $securityResp = $invokeLocalPhp($apiScript, ['op' => 'security'], ['OQLOS_USER_CONFIG' => $cfgFile], $sessDir);
     assertTrue($securityResp['status'] === 200, 'op=security is public and returns 200');
     assertTrue(
