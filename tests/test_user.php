@@ -90,6 +90,18 @@ PHP;
 };
 
 try {
+    // 0. Pure NipLookup::maskVatId masks middle characters keeping country prefix and last 2 chars
+    assertTrue(NipLookup::maskVatId('') === '', 'maskVatId returns empty string for empty input');
+    assertTrue(NipLookup::maskVatId('   ..--  ') === '', 'maskVatId returns empty string for whitespace/separator-only input');
+    assertTrue(NipLookup::maskVatId('5260001242') === '********42', 'maskVatId masks a bare NIP keeping only the last 2 digits');
+    assertTrue(NipLookup::maskVatId('PL5260001242') === 'PL********42', 'maskVatId preserves the country prefix and last 2 characters');
+    assertTrue(NipLookup::maskVatId('pl 526-000-12-42') === 'PL********42', 'maskVatId normalizes case and separators before masking');
+    assertTrue(NipLookup::maskVatId('DE123456789') === 'DE*******89', 'maskVatId masks non-PL VAT-IDs keeping prefix and last 2 characters');
+    assertTrue(NipLookup::maskVatId('AB-12.34/56') === 'AB****56', 'maskVatId strips mixed separators before masking');
+    assertTrue(NipLookup::maskVatId('123') === '*23', 'maskVatId masks all but the last 2 characters of short numbers');
+    assertTrue(NipLookup::maskVatId('PL12') === 'PL**', 'maskVatId fully masks number parts too short to expose a tail');
+    assertTrue(NipLookup::maskVatId('PL') === 'PL', 'maskVatId returns the bare prefix when no number part remains');
+    assertTrue(NipLookup::maskVatId('5260001242') === NipLookup::maskVatId(' 5260001242 '), 'maskVatId is deterministic for whitespace-padded equivalents');
     // 1. Config & catalog sync fallback + live versions.json sync
     $versionsFile = $tmpDir . '/versions.json';
     $customProfile = [

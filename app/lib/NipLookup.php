@@ -42,6 +42,32 @@ final class NipLookup
     }
 
     /**
+     * Pure masking of normalized tax/VAT identifiers: keeps an optional two-letter
+     * country prefix and the last 2 characters while replacing the middle with '*'.
+     * Returns '' for empty input and never throws.
+     */
+    public static function maskVatId(string $vatId): string
+    {
+        $clean = strtoupper((string)preg_replace('/[\s.\-\/]+/', '', trim($vatId)));
+        if ($clean === '') {
+            return '';
+        }
+        $prefix = '';
+        if (preg_match('/^[A-Z]{2}/', $clean) === 1) {
+            $prefix = substr($clean, 0, 2);
+            $clean = substr($clean, 2);
+        }
+        if ($clean === '') {
+            return $prefix;
+        }
+        $len = strlen($clean);
+        if ($len <= 2) {
+            return $prefix . str_repeat('*', $len);
+        }
+        return $prefix . str_repeat('*', $len - 2) . substr($clean, -2);
+    }
+
+    /**
      * Pure normalization of PL NIP and EU VAT-ID strings without throwing on invalid input.
      */
     public static function normalizeVat(string $raw, string $country = 'PL'): array
