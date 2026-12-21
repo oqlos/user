@@ -172,6 +172,42 @@ final class UserCatalog
         return null;
     }
 
+    /**
+     * B2B catalog validation summary: total/priced/quote-only package counts
+     * plus min/max net prices in minor units (null when nothing is priced).
+     *
+     * @param array<int, array<string, mixed>> $packages Normalized output of packages()
+     * @return array{total: int, priced: int, quote_only: int, min_net_minor: int|null, max_net_minor: int|null}
+     */
+    public static function summarizePackages(array $packages): array
+    {
+        $priced = 0;
+        $quoteOnly = 0;
+        $minMinor = null;
+        $maxMinor = null;
+        foreach ($packages as $pkg) {
+            if (!is_array($pkg)) {
+                $quoteOnly++;
+                continue;
+            }
+            $netMinor = (int)($pkg['net_minor'] ?? 0);
+            if (!empty($pkg['quote_only']) || $netMinor <= 0) {
+                $quoteOnly++;
+                continue;
+            }
+            $priced++;
+            $minMinor = $minMinor === null ? $netMinor : min($minMinor, $netMinor);
+            $maxMinor = $maxMinor === null ? $netMinor : max($maxMinor, $netMinor);
+        }
+        return [
+            'total' => count($packages),
+            'priced' => $priced,
+            'quote_only' => $quoteOnly,
+            'min_net_minor' => $minMinor,
+            'max_net_minor' => $maxMinor,
+        ];
+    }
+
     public static function computeVat(int $netMinor, string $country, string $nipOrVat): array
     {
         $cc = strtoupper(trim($country));

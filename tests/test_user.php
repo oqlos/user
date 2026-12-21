@@ -117,6 +117,23 @@ try {
     $rig = UserCatalog::findPackage($cfg, 'oqlos-hardware-rig');
     assertTrue($rig !== null && $rig['net_minor'] === 790000 && $rig['supports_addon_support'] === true, 'hardware rig parsed to 790000 groszy');
 
+    $summary = UserCatalog::summarizePackages($pkgs);
+    assertTrue(
+        $summary['total'] === 4
+        && $summary['priced'] === 3
+        && $summary['quote_only'] === 1
+        && $summary['min_net_minor'] === 390000
+        && $summary['max_net_minor'] === 1290000,
+        'summarizePackages returns B2B catalog totals with priced/quote_only split and min/max net_minor'
+    );
+    assertTrue(
+        UserCatalog::summarizePackages([$pkgs[3]]) === ['total' => 1, 'priced' => 0, 'quote_only' => 1, 'min_net_minor' => null, 'max_net_minor' => null],
+        'summarizePackages counts quote-only packages and excludes them from min/max net_minor'
+    );
+    assertTrue(
+        UserCatalog::summarizePackages([]) === ['total' => 0, 'priced' => 0, 'quote_only' => 0, 'min_net_minor' => null, 'max_net_minor' => null],
+        'summarizePackages on empty catalog returns zero counts and null min/max net_minor'
+    );
     // 1b. Public OpenAPI endpoint (GET op=openapi) documents API without weakening 401 gates
     $apiScript = dirname(__DIR__) . '/app/public/api.php';
     $openapiResp = $invokeLocalPhp($apiScript, ['op' => 'openapi'], ['OQLOS_USER_CONFIG' => $cfgFile], $sessDir);
