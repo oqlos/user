@@ -29,6 +29,19 @@ final class NipLookup
     }
 
     /**
+     * Pure validity check for a PL NIP: strips an optional "PL" prefix and separators
+     * (spaces, dots, hyphens, slashes) before validating the checksum via validatePlChecksum().
+     */
+    public static function isValidPlNip(string $raw): bool
+    {
+        $clean = strtoupper((string)preg_replace('/[\s.\-\/]+/', '', trim($raw)));
+        if (str_starts_with($clean, 'PL')) {
+            $clean = substr($clean, 2);
+        }
+        return self::validatePlChecksum($clean);
+    }
+
+    /**
      * Pure normalization of PL NIP and EU VAT-ID strings without throwing on invalid input.
      */
     public static function normalizeVat(string $raw, string $country = 'PL'): array

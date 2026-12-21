@@ -264,6 +264,16 @@ try {
     assertTrue(UserCatalog::formatPlnMinor(PHP_INT_MIN) === '-92 233 720 368 547 758,08 PLN', 'formatPlnMinor survives PHP_INT_MIN without float overflow');
     assertTrue(UserCatalog::formatPlnMinor(790000) === UserCatalog::formatPlnMinor(790000), 'formatPlnMinor is pure and deterministic');
 
+    // 2c. Pure NipLookup::isValidPlNip validator (strips optional PL prefix and separators)
+    assertTrue(NipLookup::isValidPlNip('5260001246') === true, 'isValidPlNip accepts a checksum-valid 10-digit PL NIP');
+    assertTrue(NipLookup::isValidPlNip('PL526-000-12-46') === true, 'isValidPlNip strips the optional PL prefix and hyphen separators');
+    assertTrue(NipLookup::isValidPlNip('  pl 526 000 12.46 ') === true, 'isValidPlNip trims whitespace, lowercases the prefix, strips spaces and dots');
+    assertTrue(NipLookup::isValidPlNip('5260001247') === false, 'isValidPlNip rejects a wrong check digit');
+    assertTrue(NipLookup::isValidPlNip('1234567890') === false, 'isValidPlNip rejects a mod-11 checksum equal to 10');
+    assertTrue(NipLookup::isValidPlNip('PL526000124') === false, 'isValidPlNip rejects only 9 digits after prefix strip');
+    assertTrue(NipLookup::isValidPlNip('PL') === false, 'isValidPlNip rejects a bare PL prefix without digits');
+    assertTrue(NipLookup::isValidPlNip('') === false, 'isValidPlNip rejects an empty string');
+
     // 3. Order creation, customer isolation, Proforma, HMAC webhook -> signed entitlement
     $store = new UserStore((string)$cfg['db_path']);
     $actorA = ['sub' => 'usr_alpha', 'email' => 'alpha@example.com'];
