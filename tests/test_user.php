@@ -96,6 +96,34 @@ try {
     $rig = UserCatalog::findPackage($cfg, 'oqlos-hardware-rig');
     assertTrue($rig !== null && $rig['net_minor'] === 790000 && $rig['supports_addon_support'] === true, 'hardware rig parsed to 790000 groszy');
 
+    // 1b. Public OpenAPI endpoint (GET op=openapi) documents API without weakening 401 gates
+    $apiScript = dirname(__DIR__) . '/app/public/api.php';
+    $openapiResp = $invokeLocalPhp($apiScript, ['op' => 'openapi'], ['OQLOS_USER_CONFIG' => $cfgFile], $sessDir);
+    assertTrue($openapiResp['status'] === 200, 'openapi endpoint is public and returns 200');
+    $openapiDoc = json_decode((string)$openapiResp['body'], true);
+    assertTrue(is_array($openapiDoc) && ($openapiDoc['ok'] ?? false) === true, 'openapi returns ok=true JSON document');
+    foreach ([
+        'healthz' => ['get', 'public'],
+        'openapi' => ['get', 'public'],
+        'catalog' => ['get', 'public'],
+        'session' => ['get', 'public'],
+        'orders' => ['get', 'session'],
+        'orders/create' => ['post', 'session+csrf'],
+        'orders/summary' => ['get', 'session'],
+        'orders/proforma' => ['post', 'session+csrf'],
+        'orders/proforma/view' => ['get', 'session'],
+        'orders/export.csv' => ['get', 'session'],
+    ] as $docOp => [$docVerb, $docAuth]) {
+        $docEntry = $openapiDoc['paths']['/api.php?op=' . $docOp][$docVerb] ?? null;
+        assertTrue(is_array($docEntry) && ($docEntry['x-auth'] ?? '') === $docAuth, "openapi documents {$docOp} as {$docVerb} requiring {$docAuth}");
+    }
+    $healthResp = $invokeLocalPhp($apiScript, ['op' => 'healthz'], ['OQLOS_USER_CONFIG' => $cfgFile], $sessDir);
+    assertTrue($healthResp['status'] === 200 && str_contains((string)$healthResp['body'], '"service":"oqlos-user"'), 'healthz remains public');
+    foreach (['orders', 'orders/summary'] as $gatedOp) {
+        $anonResp = $invokeLocalPhp($apiScript, ['op' => $gatedOp], ['OQLOS_USER_CONFIG' => $cfgFile], $sessDir);
+        assertTrue($anonResp['status'] === 401, "op={$gatedOp} without session is still gated with 401");
+    }
+
     // 2. B2B VAT calculations
     $vatPl = UserCatalog::computeVat(790000, 'PL', 'PL1234567890');
     assertTrue($vatPl['vat_bps'] === 2300 && $vatPl['vat_minor'] === 181700 && $vatPl['gross_minor'] === 971700, 'PL 23% VAT exact');

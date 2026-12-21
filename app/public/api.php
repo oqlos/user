@@ -42,6 +42,72 @@ try {
         $sendJson(200, ['ok' => true, 'service' => 'oqlos-user', 'schema' => 'oqlos.user/v1']);
     }
 
+    if ($op === 'openapi' && $method === 'GET') {
+        $basePath = rtrim((string)($cfg['base_url'] ?? ''), '/');
+        $ops = [
+            'healthz' => ['GET', 'public', 'Status usługi oraz wersja schematu oqlos.user/v1.'],
+            'openapi' => ['GET', 'public', 'Niniejszy dokument opisu API.'],
+            'catalog' => ['GET', 'public', 'Katalog pakietów OqlOS zsynchronizowany z versions.json.'],
+            'session' => ['GET', 'public', 'Stan sesji PersonAuth oraz token CSRF; dla gości authenticated=false.'],
+            'orders' => ['GET', 'session', 'Lista zamówień klienta; parametr sync=1 odświeża statusy płatności.'],
+            'orders/create' => ['POST', 'session+csrf', 'Tworzy zamówienie: tryb wyceny, proforma B2B lub sesja płatnicza pay.oqlos.com.'],
+            'orders/summary' => ['GET', 'session', 'Podsumowanie agregowane zamówień klienta.'],
+            'orders/proforma' => ['POST', 'session+csrf', 'Wystawia proformę B2B dla istniejącego zamówienia (order_id w ciele JSON).'],
+            'orders/proforma/view' => ['GET', 'session', 'Podgląd HTML proformy zamówienia (id w parametrze zapytania).'],
+            'orders/export.csv' => ['GET', 'session', 'Eksport CSV zamówień klienta.'],
+        ];
+        $paths = [];
+        foreach ($ops as $name => [$verb, $auth, $summary]) {
+            $responses = ['200' => ['description' => 'OK.']];
+            if ($auth !== 'public') {
+                $responses['401'] = ['description' => 'Brak lub wygasła sesja PersonAuth.'];
+            }
+            if (str_contains($auth, 'csrf')) {
+                $responses['403'] = ['description' => 'Brakujący lub nieprawidłowy token CSRF.'];
+            }
+            $params = [
+                ['name' => 'op', 'in' => 'query', 'required' => true, 'schema' => ['type' => 'string', 'enum' => [$name]]],
+            ];
+            if ($name === 'orders') {
+                $params[] = ['name' => 'sync', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'string']];
+            }
+            if ($name === 'orders/proforma/view') {
+                $params[] = ['name' => 'id', 'in' => 'query', 'required' => true, 'schema' => ['type' => 'string']];
+            }
+            $paths['/api.php?op=' . $name] = [
+                strtolower($verb) => [
+                    'summary' => $summary,
+                    'x-auth' => $auth,
+                    'security' => $auth === 'public' ? [] : [['personauth_session' => []]],
+                    'parameters' => $params,
+                    'responses' => $responses,
+                ],
+            ];
+        }
+        $sendJson(200, [
+            'ok' => true,
+            'openapi' => '3.0.3',
+            'info' => [
+                'title' => 'oqlos/user API',
+                'version' => 'oqlos.user/v1',
+                'description' => 'Panel klienta OqlOS (user.oqlos.com). Operacje publiczne: healthz, openapi, catalog, session. '
+                    . 'Pozostałe operacje zwracają 401 bez sesji PersonAuth, a metody POST dodatkowo wymagają tokenu CSRF (403).',
+            ],
+            'servers' => [['url' => $basePath . '/api.php']],
+            'components' => [
+                'securitySchemes' => [
+                    'personauth_session' => [
+                        'type' => 'apiKey',
+                        'in' => 'cookie',
+                        'name' => (string)(getenv('OQLOS_USER_SESSION_NAME') ?: 'PHPSESSID'),
+                        'description' => 'Sesja PHP ustanawiana po bezhasłowym logowaniu PersonAuth (OIDC + PKCE S256).',
+                    ],
+                ],
+            ],
+            'paths' => $paths,
+        ]);
+    }
+
     if ($op === 'catalog' && $method === 'GET') {
         $sendJson(200, ['ok' => true, 'packages' => UserCatalog::packages($cfg)]);
     }
