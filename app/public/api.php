@@ -155,6 +155,15 @@ try {
         exit;
     }
 
+    if ($op === 'orders/export.csv' && $method === 'GET') {
+        header('Content-Type: text/csv; charset=utf-8');
+        header('Content-Disposition: attachment; filename="oqlos-orders.csv"');
+        header('X-Content-Type-Options: nosniff');
+        header('Cache-Control: no-store');
+        echo UserRenderer::renderOrdersCsv($store->listByCustomer((string)$actor['sub']));
+        exit;
+    }
+
     if ($op === 'orders/proforma' && $method === 'POST') {
         UserAuth::requireCsrf();
         $raw = (string)file_get_contents('php://input', false, null, 0, 65536);

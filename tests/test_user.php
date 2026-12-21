@@ -357,7 +357,41 @@ try {
     $html = UserRenderer::render($cfg, $pkgs, null, 'csrf123', 'oqlos-hardware-rig');
     assertTrue(str_contains($html, 'user.oqlos.com') && str_contains($html, 'Zaloguj przez PersonAuth'), 'unauthenticated HTML renders login CTA');
     $authHtml = UserRenderer::render($cfg, $pkgs, ['sub' => 'pa_1', 'email' => 'u@example.com'], 'csrf123', 'oqlos-hardware-rig');
-    assertTrue(str_contains($authHtml, 'id="lookupNipBtn"') && str_contains($authHtml, 'id="nipStatus"'), 'authenticated form renders NIP lookup UI');
+    assertTrue(
+        str_contains($authHtml, 'id="lookupNipBtn"')
+        && str_contains($authHtml, 'id="nipStatus"')
+        && str_contains($authHtml, '/api.php?op=orders/export.csv'),
+        'authenticated form renders NIP lookup and CSV export UI'
+    );
+
+    assertTrue(UserRenderer::escapeCsvCell('=SUM(A1)') === "'=SUM(A1)", 'CSV formula = escaped');
+    assertTrue(UserRenderer::escapeCsvCell('+cmd') === "'+cmd", 'CSV formula + escaped');
+    assertTrue(UserRenderer::escapeCsvCell('-1') === "'-1", 'CSV formula - escaped');
+    assertTrue(UserRenderer::escapeCsvCell('@foo') === "'@foo", 'CSV formula @ escaped');
+    assertTrue(UserRenderer::escapeCsvCell('Sp. z o.o., "Test"') === '"Sp. z o.o., ""Test"""', 'CSV quotes & comma RFC-4180 escaped');
+    $csvText = UserRenderer::renderOrdersCsv([[
+        'id' => 'ord_csv_1',
+        'created_at' => '2026-12-21T12:00:00Z',
+        'status' => 'awaiting_transfer',
+        'plan_id' => 'oqlos-hardware-rig',
+        'plan_name' => 'OqlOS Hardware Rig',
+        'tenant_slug' => 'lab01.firma.pl',
+        'buyer_name' => '=EVIL, Co.',
+        'buyer_country' => 'PL',
+        'buyer_nip' => '5260250274',
+        'currency' => 'PLN',
+        'net_minor' => 1290000,
+        'vat_bps' => 2300,
+        'vat_minor' => 296700,
+        'gross_minor' => 1586700,
+        'payment_reference' => 'OQL-202612-CSV1',
+    ]]);
+    assertTrue(
+        str_starts_with($csvText, "id,created_at,status,")
+        && str_contains($csvText, "\"'=EVIL, Co.\"")
+        && str_ends_with($csvText, "\r\n"),
+        'renderOrdersCsv emits RFC-4180 CRLF CSV with formula-injection neutralization'
+    );
 
     // 5. HTTP smoke tests (or seccomp CLI fallback when loopback sockets are blocked)
     $pubDir = dirname(__DIR__) . '/app/public';
@@ -372,6 +406,67 @@ try {
 
     if ($canBindLoopback) {
         $port = 18993;
+        $mockRouterPort = 18994;
+        $mockRouterScript = $tmpDir . '/mock-router.php';
+        $mockRouterSecret = 'loop_router_sec_991';
+        file_put_contents($mockRouterScript, <<<'PHP'
+<?php
+declare(strict_types=1);
+$secret = getenv('MOCK_ROUTER_SECRET') ?: '';
+$op = (string)($_GET['op'] ?? '');
+$cid = trim((string)($_SERVER['HTTP_X_CHANNEL_ID'] ?? ''));
+$ts = trim((string)($_SERVER['HTTP_X_ROUTER_TIMESTAMP'] ?? ''));
+$sig = strtolower(trim((string)($_SERVER['HTTP_X_ROUTER_SIGNATURE'] ?? '')));
+$raw = (string)file_get_contents('php://input');
+$payloadToSign = ($op === 'intents/status') ? ('GET:' . (string)($_GET['id'] ?? '')) : $raw;
+$expected = hash_hmac('sha256', $ts . '.' . $payloadToSign, $secret);
+header('Content-Type: application/json; charset=utf-8');
+if ($cid !== 'user-oqlos-com' || $sig === '' || !hash_equals($expected, $sig)) {
+    if ($op === 'healthz') {
+        echo json_encode(['ok' => true, 'service' => 'mock-router']);
+        exit;
+    }
+    http_response_code(403);
+    echo json_encode(['ok' => false, 'error' => 'invalid hmac signature']);
+    exit;
+}
+if ($op === 'intents/create') {
+    $body = json_decode($raw, true) ?: [];
+    echo json_encode([
+        'ok' => true,
+        'route' => ['region' => 'PL', 'selected_provider' => 'stripe'],
+        'intent' => [
+            'id' => 'rpay_loopback_01',
+            'external_order_id' => $body['external_order_id'] ?? '',
+            'gross_minor' => (int)($body['gross_minor'] ?? 0),
+            'currency' => $body['currency'] ?? 'PLN',
+            'status' => 'created',
+            'selected_provider' => 'stripe',
+            'is_live' => false,
+        ],
+    ]);
+    exit;
+}
+if ($op === 'intents/status') {
+    echo json_encode([
+        'ok' => true,
+        'intent' => [
+            'id' => (string)($_GET['id'] ?? ''),
+            'external_order_id' => 'ord_loopback_1',
+            'gross_minor' => 1586700,
+            'currency' => 'PLN',
+            'status' => 'active',
+            'selected_provider' => 'stripe',
+            'provider_reference' => 'ch_loop_123',
+            'receipt_sha256' => hash('sha256', 'loop-receipt'),
+        ],
+    ]);
+    exit;
+}
+http_response_code(404);
+echo json_encode(['ok' => false, 'error' => 'unknown op']);
+PHP
+        );
         $cmd = sprintf(
             'OQLOS_USER_CONFIG=%s OQLOS_USER_LIB_DIR=%s php -S 127.0.0.1:%d -t %s >/dev/null 2>&1 & echo $!',
             escapeshellarg($cfgFile),
@@ -379,19 +474,57 @@ try {
             $port,
             escapeshellarg($pubDir)
         );
+        $routerCmd = sprintf(
+            'MOCK_ROUTER_SECRET=%s php -S 127.0.0.1:%d %s >/dev/null 2>&1 & echo $!',
+            escapeshellarg($mockRouterSecret),
+            $mockRouterPort,
+            escapeshellarg($mockRouterScript)
+        );
         $pid = (int)trim((string)shell_exec($cmd));
-        assertTrue($pid > 0, 'built-in PHP server started');
+        $routerPid = (int)trim((string)shell_exec($routerCmd));
+        assertTrue($pid > 0 && $routerPid > 0, 'built-in PHP and mock router servers started');
         try {
             $ready = false;
             for ($i = 0; $i < 30; $i++) {
                 usleep(100000);
                 $h = @file_get_contents("http://127.0.0.1:{$port}/api.php?op=healthz");
-                if (is_string($h) && str_contains($h, '"oqlos-user"')) {
+                $rh = @file_get_contents("http://127.0.0.1:{$mockRouterPort}/api.php?op=healthz");
+                if (is_string($h) && str_contains($h, '"oqlos-user"') && is_string($rh) && str_contains($rh, '"mock-router"')) {
                     $ready = true;
                     break;
                 }
             }
-            assertTrue($ready, 'healthz responded ok:true');
+            assertTrue($ready, 'healthz and mock router responded ok:true');
+
+            $loopCfg = array_merge($cfg, [
+                'company_router_url' => "http://127.0.0.1:{$mockRouterPort}",
+                'company_router_channel_id' => 'user-oqlos-com',
+                'company_router_secret' => $mockRouterSecret,
+                'pay_base_url' => 'https://pay.oqlos.com',
+            ]);
+            $loopCreated = PayClient::createSession($loopCfg, [
+                'external_order_id' => 'ord_loopback_1',
+                'plan_id' => 'oqlos-hardware-rig',
+                'plan_name' => 'OqlOS Hardware Rig',
+                'currency' => 'PLN',
+                'amount_minor' => 1290000,
+                'vat_minor' => 296700,
+                'gross_minor' => 1586700,
+                'buyer_email' => 'u@example.com',
+                'buyer_country' => 'PL',
+                'webhook_url' => 'https://user.oqlos.com/api.php?op=pay/webhook',
+            ]);
+            assertTrue(
+                ($loopCreated['via'] ?? '') === 'api.prototypowanie.pl'
+                && ($loopCreated['session']['id'] ?? '') === 'rpay_loopback_01'
+                && str_contains((string)($loopCreated['checkout_url'] ?? ''), 'intent=rpay_loopback_01'),
+                'PayClient::createSession verified end-to-end against loopback HMAC mock router'
+            );
+            $loopFetched = PayClient::fetchStatus($loopCfg, 'rpay_loopback_01');
+            assertTrue(
+                ($loopFetched['status'] ?? '') === 'paid' && ($loopFetched['payment_reference'] ?? '') === 'ch_loop_123',
+                'PayClient::fetchStatus verified end-to-end against loopback HMAC mock router'
+            );
 
             $cat = json_decode((string)@file_get_contents("http://127.0.0.1:{$port}/api.php?op=catalog"), true);
             assertTrue(is_array($cat) && count($cat['packages'] ?? []) === 4, 'catalog endpoint returns 4 packages');
@@ -409,6 +542,9 @@ try {
             @file_get_contents("http://127.0.0.1:{$port}/api.php?op=orders/proforma/view&id=ord_123", false, $ctx);
             assertTrue(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated orders/proforma/view returns 401');
 
+            @file_get_contents("http://127.0.0.1:{$port}/api.php?op=orders/export.csv", false, $ctx);
+            assertTrue(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated orders/export.csv returns 401');
+
             @file_get_contents("http://127.0.0.1:{$port}/", false, $ctx);
             $userHdrs = strtolower(implode("\n", $http_response_header ?? []));
             assertTrue(str_contains($userHdrs, 'content-security-policy:'), 'user index emits CSP header');
@@ -416,6 +552,9 @@ try {
         } finally {
             if ($pid > 0) {
                 shell_exec("kill {$pid} 2>/dev/null || true");
+            }
+            if ($routerPid > 0) {
+                shell_exec("kill {$routerPid} 2>/dev/null || true");
             }
         }
     } else {
@@ -435,6 +574,7 @@ try {
         assertTrue($invokeLocalPhp($pubDir . '/api.php', ['op' => 'orders'], $uEnv, $sessDir)['status'] === 401, 'unauthenticated orders returns 401 without loopback');
         assertTrue($invokeLocalPhp($pubDir . '/api.php', ['op' => 'nip/lookup', 'nip' => '5260250274'], $uEnv, $sessDir)['status'] === 401, 'unauthenticated nip/lookup returns 401 without loopback');
         assertTrue($invokeLocalPhp($pubDir . '/api.php', ['op' => 'orders/proforma/view', 'id' => 'ord_123'], $uEnv, $sessDir)['status'] === 401, 'unauthenticated orders/proforma/view returns 401 without loopback');
+        assertTrue($invokeLocalPhp($pubDir . '/api.php', ['op' => 'orders/export.csv'], $uEnv, $sessDir)['status'] === 401, 'unauthenticated orders/export.csv returns 401 without loopback');
 
         $idxRes = $invokeLocalPhp($pubDir . '/index.php', [], $uEnv, $sessDir);
         assertTrue($idxRes['status'] === 200 && str_contains($idxRes['body'], 'user.oqlos.com'), 'user index renders portal without loopback');

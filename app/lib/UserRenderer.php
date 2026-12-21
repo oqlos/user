@@ -104,9 +104,12 @@ final class UserRenderer
                     . '<div id="formStatus" class="status">Gotowy do utworzenia zamówienia.</div>'
                     . '</section>'
                     . '<section class="card">'
-                    . '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">'
+                    . '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap">'
                     . '<h2 style="margin:0">Twoje zamówienia i licencje</h2>'
+                    . '<div style="display:flex;gap:8px;align-items:center">'
+                    . '<a class="btn" href="/api.php?op=orders/export.csv">Eksport CSV</a>'
                     . '<button id="reloadOrdersBtn" class="btn" type="button">Odśwież</button>'
+                    . '</div>'
                     . '</div>'
                     . '<div id="ordersBox">Ładowanie...</div>'
                     . '</section>'
@@ -293,6 +296,35 @@ loadOrders();
 </script>' : '') . "\n"
             . '</body>' . "\n"
             . '</html>' . "\n";
+    }
+
+    public static function escapeCsvCell(string $value): string
+    {
+        if ($value !== '' && in_array($value[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+            $value = "'" . $value;
+        }
+        if (strpbrk($value, ",\"\r\n") !== false) {
+            return '"' . str_replace('"', '""', $value) . '"';
+        }
+        return $value;
+    }
+
+    public static function renderOrdersCsv(array $orders): string
+    {
+        $cols = [
+            'id', 'created_at', 'status', 'plan_id', 'plan_name', 'tenant_slug',
+            'buyer_name', 'buyer_country', 'buyer_nip', 'currency',
+            'net_minor', 'vat_bps', 'vat_minor', 'gross_minor', 'payment_reference',
+        ];
+        $lines = [implode(',', $cols)];
+        foreach ($orders as $ord) {
+            $row = [];
+            foreach ($cols as $c) {
+                $row[] = self::escapeCsvCell((string)($ord[$c] ?? ''));
+            }
+            $lines[] = implode(',', $row);
+        }
+        return implode("\r\n", $lines) . "\r\n";
     }
 
     public static function renderProforma(array $order): string
