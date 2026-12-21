@@ -45,6 +45,19 @@ final class PayClient
         return $pairs === [] ? ($base . '/') : ($base . '/?' . implode('&', $pairs));
     }
 
+    /**
+     * Strict, pure validation of payment intent/session identifiers.
+     *
+     * Accepts exactly `rpay_<body>` (central router intents) or `pay_<body>`
+     * (direct pay.oqlos.com sessions) where `<body>` consists of 8-64
+     * lowercase alphanumeric characters. No trimming or normalization is
+     * applied and no state is read or mutated.
+     */
+    public static function isValidIntentId(string $intentId): bool
+    {
+        return preg_match('/^(?:rpay|pay)_[a-z0-9]{8,64}$/D', $intentId) === 1;
+    }
+
     public static function normalizeIntentToSession(array $intent): array
     {
         $rawStatus = strtolower(trim((string)($intent['status'] ?? '')));

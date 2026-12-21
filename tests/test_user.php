@@ -102,6 +102,31 @@ try {
     assertTrue(NipLookup::maskVatId('PL12') === 'PL**', 'maskVatId fully masks number parts too short to expose a tail');
     assertTrue(NipLookup::maskVatId('PL') === 'PL', 'maskVatId returns the bare prefix when no number part remains');
     assertTrue(NipLookup::maskVatId('5260001242') === NipLookup::maskVatId(' 5260001242 '), 'maskVatId is deterministic for whitespace-padded equivalents');
+    // 0b. Pure PayClient::isValidIntentId matches strict rpay_/pay_ identifier format
+    assertTrue(PayClient::isValidIntentId('rpay_0123456789abcdef') === true, 'isValidIntentId accepts rpay_ identifiers with lowercase alphanumeric bodies');
+    assertTrue(PayClient::isValidIntentId('pay_0123456789abcdef') === true, 'isValidIntentId accepts pay_ identifiers with lowercase alphanumeric bodies');
+    assertTrue(PayClient::isValidIntentId('pay_a1b2c3d4') === true, 'isValidIntentId accepts the minimal 8-character body');
+    assertTrue(PayClient::isValidIntentId('rpay_' . str_repeat('a1', 32)) === true, 'isValidIntentId accepts the maximal 64-character body');
+    assertTrue(PayClient::isValidIntentId('rpay_' . str_repeat('a1', 33)) === false, 'isValidIntentId rejects bodies longer than 64 characters');
+    assertTrue(PayClient::isValidIntentId('pay_1234567') === false, 'isValidIntentId rejects bodies shorter than 8 characters');
+    assertTrue(PayClient::isValidIntentId('rpay_') === false, 'isValidIntentId rejects a bare prefix without a body');
+    assertTrue(PayClient::isValidIntentId('') === false, 'isValidIntentId rejects the empty string');
+    assertTrue(PayClient::isValidIntentId('RPAY_0123456789abcdef') === false, 'isValidIntentId rejects an uppercase prefix');
+    assertTrue(PayClient::isValidIntentId('rpay_ABCDEF12345678') === false, 'isValidIntentId rejects uppercase body characters');
+    assertTrue(PayClient::isValidIntentId('rpay_abc-def12345') === false, 'isValidIntentId rejects punctuation inside the body');
+    assertTrue(PayClient::isValidIntentId(' rpay_0123456789abcdef') === false, 'isValidIntentId rejects leading whitespace without trimming');
+    assertTrue(PayClient::isValidIntentId('rpay_0123456789abcdef ') === false, 'isValidIntentId rejects trailing whitespace without trimming');
+    assertTrue(PayClient::isValidIntentId('rpay_0123456789abcdef' . "\n") === false, 'isValidIntentId rejects a trailing newline via the strict end anchor');
+    assertTrue(PayClient::isValidIntentId('pay_01234567 89abcdef') === false, 'isValidIntentId rejects embedded whitespace');
+    assertTrue(PayClient::isValidIntentId('xpay_0123456789abcdef') === false, 'isValidIntentId rejects unknown prefixes');
+    assertTrue(PayClient::isValidIntentId('rpay') === false, 'isValidIntentId rejects the prefix without the underscore separator');
+    $intentIdProbe = 'pay_9f8e7d6c5b4a';
+    assertTrue(
+        PayClient::isValidIntentId($intentIdProbe) === true
+        && PayClient::isValidIntentId($intentIdProbe) === true
+        && $intentIdProbe === 'pay_9f8e7d6c5b4a',
+        'isValidIntentId is pure: repeated calls are deterministic and the input value is never mutated'
+    );
     // 1. Config & catalog sync fallback + live versions.json sync
     $versionsFile = $tmpDir . '/versions.json';
     $customProfile = [
