@@ -266,6 +266,34 @@ try {
     ]);
     assertTrue($order['net_minor'] === 970000 && $order['status'] === 'created', 'order created with support addon (9700 PLN net)');
 
+    // 3b. countOrdersByStatus aggregates order counts by status across all customers
+    assertTrue($store->countOrdersByStatus() === ['created' => 1], 'countOrdersByStatus returns created => 1 for the first order');
+    $countsStore = new UserStore($tmpDir . '/orders-counts.sqlite');
+    assertTrue($countsStore->countOrdersByStatus() === [], 'countOrdersByStatus returns empty array on empty orders table');
+    $countsOrderA = $countsStore->createOrder($actorA, $rig, [
+        'buyer_name' => 'Counters Sp. z o.o.',
+        'buyer_nip' => 'PL1234567890',
+        'buyer_country' => 'PL',
+        'buyer_address' => 'ul. Licznikowa 2',
+        'tenant_slug' => 'lab02.alpha.pl',
+        'add_support' => false,
+    ]);
+    $countsStore->issueProforma((string)$countsOrderA['id'], $actorA['sub']);
+    $countsStore->createOrder($actorB, $rig, [
+        'buyer_name' => 'Counters Beta Sp. z o.o.',
+        'buyer_nip' => 'PL1234567890',
+        'buyer_country' => 'PL',
+        'buyer_address' => 'ul. Licznikowa 3',
+        'tenant_slug' => 'lab02.beta.pl',
+        'add_support' => false,
+    ]);
+    $countsByStatus = $countsStore->countOrdersByStatus();
+    ksort($countsByStatus);
+    assertTrue(
+        $countsByStatus === ['awaiting_transfer' => 1, 'created' => 1],
+        'countOrdersByStatus groups order counts by status across all customers'
+    );
+
     $isolated = false;
     try {
         $store->issueProforma($order['id'], $actorB['sub']);

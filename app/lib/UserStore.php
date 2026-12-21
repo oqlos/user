@@ -202,6 +202,20 @@ SQL);
         ];
     }
 
+    /**
+     * Aggregate order counts grouped by status across all customers (empty array when no orders exist).
+     */
+    public function countOrdersByStatus(): array
+    {
+        $stmt = $this->pdo->query('SELECT status, COUNT(*) AS cnt FROM orders GROUP BY status ORDER BY status');
+        $rows = $stmt->fetchAll() ?: [];
+        $counts = [];
+        foreach ($rows as $row) {
+            $counts[(string)$row['status']] = (int)$row['cnt'];
+        }
+        return $counts;
+    }
+
     public function issueProforma(string $orderId, string $customerSub): array
     {
         $order = $this->getOrder($orderId);
