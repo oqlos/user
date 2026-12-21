@@ -148,6 +148,14 @@ SQL);
     }
 
     /**
+     * Read-only existence check for a valid-format order ID.
+     */
+    public function hasOrder(string $orderId): bool
+    {
+        return $this->getOrder($orderId) !== null;
+    }
+
+    /**
      * Case-sensitive exact lookup of an order by its B2B payment reference (e.g. OQL-YYYYMM-XXXXXXXX).
      */
     public function findByReference(string $ref): ?array

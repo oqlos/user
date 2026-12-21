@@ -23,6 +23,28 @@ final class PayClient
             && trim((string)($cfg['company_router_secret'] ?? '')) !== '';
     }
 
+    /**
+     * Build a clean checkout handoff URL with URL-encoded non-empty query parameters.
+     *
+     * @param array<string, mixed> $params
+     */
+    public static function buildCheckoutUrl(string $baseUrl, array $params): string
+    {
+        $base = rtrim(trim($baseUrl), '/');
+        $pairs = [];
+        foreach ($params as $key => $val) {
+            if (!is_string($key) || trim($key) === '' || (!is_scalar($val) && $val !== null)) {
+                continue;
+            }
+            $strVal = trim((string)($val ?? ''));
+            if ($strVal === '') {
+                continue;
+            }
+            $pairs[] = rawurlencode(trim($key)) . '=' . rawurlencode($strVal);
+        }
+        return $pairs === [] ? ($base . '/') : ($base . '/?' . implode('&', $pairs));
+    }
+
     public static function normalizeIntentToSession(array $intent): array
     {
         $rawStatus = strtolower(trim((string)($intent['status'] ?? '')));
@@ -154,9 +176,11 @@ final class PayClient
                 'via' => 'api.prototypowanie.pl',
                 'session' => self::normalizeIntentToSession($intent),
                 'route' => (array)($decoded['route'] ?? []),
-                'checkout_url' => $payBase . '/?intent=' . rawurlencode((string)$intent['id'])
-                    . '&order=' . rawurlencode((string)($payload['external_order_id'] ?? ''))
-                    . '&plan=' . rawurlencode((string)($payload['plan_id'] ?? '')),
+                'checkout_url' => self::buildCheckoutUrl($payBase, [
+                    'intent' => (string)$intent['id'],
+                    'order' => (string)($payload['external_order_id'] ?? ''),
+                    'plan' => (string)($payload['plan_id'] ?? ''),
+                ]),
             ];
         }
 

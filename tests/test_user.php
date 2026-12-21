@@ -394,6 +394,24 @@ try {
         $store->findByReference('') === null && $store->findByReference('OQL-000000-NOPE') === null,
         'findByReference returns null for empty or unknown references'
     );
+    // 3b. UserStore::hasOrder & PayClient::buildCheckoutUrl
+    assertTrue($store->hasOrder((string)$order['id']) === true, 'hasOrder returns true for existing valid order id');
+    assertTrue($store->hasOrder('ord_0000000000000000') === false, 'hasOrder returns false for missing valid-format order id');
+    assertTrue($store->hasOrder('') === false && $store->hasOrder('../bad') === false, 'hasOrder returns false for empty and malformed ids');
+    assertTrue(
+        PayClient::buildCheckoutUrl('https://pay.oqlos.com/', [
+            'intent' => 'rpay 01',
+            'order' => 'ord_123',
+            'empty' => '',
+            'blank' => '   ',
+            'nil' => null,
+        ]) === 'https://pay.oqlos.com/?intent=rpay%2001&order=ord_123',
+        'buildCheckoutUrl trims base slash, encodes values and drops empty/null params'
+    );
+    assertTrue(
+        PayClient::buildCheckoutUrl('https://pay.oqlos.com/', []) === 'https://pay.oqlos.com/',
+        'buildCheckoutUrl returns trailing slash URL when all params are omitted'
+    );
     $xssOrder = array_merge($proforma, [
         'buyer_name' => '<script>alert(1)</script> Sp. z o.o.',
         'buyer_address' => 'ul. Testowa 1"><img src=x onerror=alert(2)>',
@@ -969,6 +987,8 @@ PHP
                 && str_contains($profHdrs, 'x-robots-tag: noindex, nofollow')
                 && str_contains($profHdrs, 'cache-control: no-store')
                 && str_contains($profHdrs, 'x-frame-options: deny')
+                && str_contains($profHdrs, 'x-content-type-options: nosniff')
+                && str_contains($profHdrs, 'referrer-policy: no-referrer')
                 && str_contains($profHdrs, 'content-security-policy:')
                 && str_contains($profViewBody, '<meta name="robots" content="noindex, nofollow">'),
                 'authenticated orders/proforma/view emits X-Robots-Tag, Cache-Control: no-store, CSP, and noindex HTML'
