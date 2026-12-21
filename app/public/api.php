@@ -76,7 +76,7 @@ try {
             $sendJson(405, ['ok' => false, 'error' => 'Wymagana metoda POST.']);
         }
         $raw = (string)file_get_contents('php://input', false, null, 0, 131072);
-        $decoded = PayClient::verifyWebhook($_SERVER, $raw, (string)$cfg['merchant_secret']);
+        $decoded = PayClient::verifyWebhook($_SERVER, $raw, (string)$cfg['merchant_secret'], (string)$cfg['company_router_secret']);
         $store = new UserStore((string)$cfg['db_path']);
         $updated = $store->applyPaymentSession((array)$decoded['session'], (string)$cfg['entitlement_secret']);
         $sendJson(200, ['ok' => true, 'order_id' => $updated['id'], 'status' => $updated['status']]);
@@ -164,7 +164,7 @@ try {
         }
 
         $mode = (string)($body['payment_mode'] ?? 'proforma');
-        if ($mode === 'proforma' || (string)$cfg['merchant_secret'] === '') {
+        if ($mode === 'proforma' || (!PayClient::usesCentralRouter($cfg) && (string)$cfg['merchant_secret'] === '')) {
             $updated = $store->issueProforma((string)$order['id'], (string)$actor['sub']);
             $sendJson(200, ['ok' => true, 'order' => $updated, 'checkout_url' => null]);
         }

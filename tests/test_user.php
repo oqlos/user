@@ -120,6 +120,109 @@ try {
     $ent = json_decode((string)$paid['entitlement_json'], true);
     assertTrue(is_array($ent) && ($ent['schema'] ?? '') === 'oqlos.entitlement/v1' && !empty($ent['hmac_sha256']), 'oqlos.entitlement/v1 schema & HMAC valid');
 
+    // 3b. Central router payment flow (api.prototypowanie.pl -> pay.oqlos.com handoff, status sync & router webhook)
+    $routerPayCfg = array_merge($cfg, [
+        'pay_base_url' => 'https://pay.oqlos.com',
+        'company_router_url' => 'https://api.prototypowanie.pl',
+        'company_router_channel_id' => 'user-oqlos-com',
+        'company_router_secret' => 'router-sec-abc',
+        'merchant_secret' => '',
+    ]);
+    assertTrue(PayClient::usesCentralRouter($routerPayCfg), 'usesCentralRouter returns true when router creds configured');
+    $ordRouter = $store->createOrder($actorA, $rig, [
+        'buyer_name' => 'Lab Router Sp. z o.o.',
+        'buyer_nip' => '5260250274',
+        'buyer_country' => 'PL',
+        'tenant_slug' => 'router01.oqlos.local',
+    ]);
+    $routedCreate = PayClient::createSession($routerPayCfg, [
+        'external_order_id' => $ordRouter['id'],
+        'plan_id' => $ordRouter['plan_id'],
+        'plan_name' => $ordRouter['plan_name'],
+        'currency' => $ordRouter['currency'],
+        'amount_minor' => (int)$ordRouter['net_minor'],
+        'vat_minor' => (int)$ordRouter['vat_minor'],
+        'gross_minor' => (int)$ordRouter['gross_minor'],
+        'buyer_email' => $ordRouter['customer_email'],
+        'buyer_name' => $ordRouter['buyer_name'],
+        'buyer_nip' => $ordRouter['buyer_nip'],
+        'buyer_address' => $ordRouter['buyer_address'],
+        'buyer_country' => $ordRouter['buyer_country'],
+        'webhook_url' => 'https://user.oqlos.com/api.php?op=pay/webhook',
+    ], function (string $url, string $method, array $headers, string $body) use ($ordRouter): array {
+        $hdrStr = implode("\n", $headers);
+        assertTrue($method === 'POST' && str_ends_with($url, '/api.php?op=intents/create'), 'createSession calls intents/create');
+        assertTrue(str_contains($hdrStr, 'X-Channel-Id: user-oqlos-com') && str_contains($hdrStr, 'X-Router-Signature: '), 'router HMAC headers attached');
+        $parsedBody = json_decode($body, true);
+        assertTrue(($parsedBody['external_order_id'] ?? '') === $ordRouter['id'], 'external_order_id forwarded');
+        return [
+            'status' => 200,
+            'body' => json_encode([
+                'ok' => true,
+                'intent' => [
+                    'id' => 'rpay_11223344556677889900aabb',
+                    'external_order_id' => $ordRouter['id'],
+                    'gross_minor' => (int)$ordRouter['gross_minor'],
+                    'currency' => 'PLN',
+                    'status' => 'open',
+                    'selected_provider' => 'przelewy24',
+                    'is_live' => false,
+                ],
+                'route' => ['billing_entity' => ['id' => 'prototypowanie-pl'], 'selected_provider' => 'przelewy24'],
+            ]),
+            'error' => '',
+        ];
+    });
+    assertTrue(($routedCreate['session']['id'] ?? '') === 'rpay_11223344556677889900aabb', 'normalized router session id returned');
+    assertTrue(str_starts_with((string)$routedCreate['checkout_url'], 'https://pay.oqlos.com/?intent=rpay_11223344556677889900aabb&order='), 'checkout_url targets pay.oqlos.com with intent handoff');
+
+    $syncedRouterSession = PayClient::fetchStatus($routerPayCfg, 'rpay_11223344556677889900aabb', function (string $url, string $method, array $headers) use ($ordRouter): array {
+        assertTrue($method === 'GET' && str_contains($url, 'op=intents/status&id=rpay_11223344556677889900aabb'), 'fetchStatus queries intents/status');
+        return [
+            'status' => 200,
+            'body' => json_encode([
+                'ok' => true,
+                'intent' => [
+                    'id' => 'rpay_11223344556677889900aabb',
+                    'external_order_id' => $ordRouter['id'],
+                    'gross_minor' => (int)$ordRouter['gross_minor'],
+                    'currency' => 'PLN',
+                    'status' => 'active',
+                    'selected_provider' => 'stripe',
+                    'is_live' => true,
+                    'provider_reference' => 'pi_live_9988',
+                    'receipt_sha256' => hash('sha256', 'rpay-live-1'),
+                    'updated_at' => '2026-12-21T08:00:00Z',
+                ],
+            ]),
+            'error' => '',
+        ];
+    });
+    $settledFromStatus = $store->applyPaymentSession($syncedRouterSession, 'test-entitlement-secret');
+    assertTrue($settledFromStatus['status'] === 'paid' && !empty($settledFromStatus['entitlement_json']), 'active intent mapped to paid & issues entitlement');
+
+    $routerWebhookBody = (string)json_encode([
+        'event' => 'intent.settled',
+        'intent' => [
+            'id' => 'rpay_11223344556677889900aabb',
+            'external_order_id' => $ordRouter['id'],
+            'gross_minor' => (int)$ordRouter['gross_minor'],
+            'currency' => 'PLN',
+            'status' => 'paid',
+            'selected_provider' => 'przelewy24',
+            'is_live' => false,
+            'provider_reference' => 'P24-777',
+            'receipt_sha256' => hash('sha256', 'p24-777'),
+        ],
+    ]);
+    $rTs = (string)time();
+    $rSig = PayClient::signPayload($rTs, $routerWebhookBody, 'router-sec-abc');
+    $verifiedRouterWh = PayClient::verifyWebhook([
+        'HTTP_X_ROUTER_TIMESTAMP' => $rTs,
+        'HTTP_X_ROUTER_SIGNATURE' => $rSig,
+    ], $routerWebhookBody, '', 'router-sec-abc');
+    assertTrue(($verifiedRouterWh['session']['id'] ?? '') === 'rpay_11223344556677889900aabb' && ($verifiedRouterWh['session']['status'] ?? '') === 'paid', 'router X-Router-Signature webhook verified and normalized');
+
     // 4. NIP lookup unit tests (checksum, MF Wykaz VAT, PL fallback to VIES, EU VIES '---' trim) + HTML renderer smoke test
     assertTrue(NipLookup::validatePlChecksum('5260250274'), 'valid PL NIP checksum accepted');
     assertTrue(!NipLookup::validatePlChecksum('1234567890'), 'invalid PL NIP checksum rejected');
