@@ -164,6 +164,10 @@ try {
         exit;
     }
 
+    if ($op === 'orders/summary' && $method === 'GET') {
+        $sendJson(200, ['ok' => true, 'summary' => $store->summarizeByCustomer((string)$actor['sub'])]);
+    }
+
     if ($op === 'orders/proforma' && $method === 'POST') {
         UserAuth::requireCsrf();
         $raw = (string)file_get_contents('php://input', false, null, 0, 65536);

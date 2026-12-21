@@ -54,7 +54,7 @@ final class UserRenderer
             . '.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}'
             . '.summary{margin:14px 0;padding:12px;border-radius:8px;background:var(--surface);border:1px solid var(--border);font-size:.92rem}'
             . '.status{margin-top:12px;padding:9px 11px;border-radius:8px;border:1px solid var(--border);background:var(--bg);font-size:.86rem}'
-            . '.status.ok{border-color:var(--ok);color:var(--ok)}.status.err{border-color:var(--err);color:var(--err)}'
+            . '.status.ok{border-color:var(--ok);color:var(--ok)}.status.warn{border-color:#fbbf24;color:#fbbf24}.status.err{border-color:var(--err);color:var(--err)}'
             . '.order-item{border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:10px;background:var(--bg)}'
             . '@media (max-width:860px){.grid,.row{grid-template-columns:1fr}}'
             . '</style>' . "\n"
@@ -92,6 +92,7 @@ final class UserRenderer
                     . '</div></div>'
                     . '</div>'
                     . '<div id="nipStatus" class="status" style="margin-top:8px">Wpisz NIP (PL) lub VAT-UE i kliknij „Pobierz z API”, aby automatycznie uzupełnić dane firmy.</div>'
+                    . '<label style="display:flex;gap:8px;align-items:center;text-transform:none;color:var(--muted);font-weight:500;margin-top:6px"><input id="nipRefreshCheck" type="checkbox" style="width:auto"> Wymuś świeży odczyt (pomiń cache)</label>'
                     . '<label for="buyerName">Nazwa firmy / nabywcy</label>'
                     . '<input id="buyerName" placeholder="np. Laboratorium Pomiarowe Sp. z o.o.">'
                     . '<label for="buyerAddress">Adres do faktury / dostawy</label>'
@@ -244,8 +245,9 @@ async function lookupNip() {
   lookupNipBtn.disabled = true;
   nipStatus.textContent = "Pobieram dane firmy z rejestru MF / VIES...";
   nipStatus.className = "status";
+  const refreshVal = !!(document.getElementById("nipRefreshCheck") && document.getElementById("nipRefreshCheck").checked);
   try {
-    const res = await api("nip/lookup", "POST", { nip: nipVal, country: ccVal });
+    const res = await api("nip/lookup", "POST", { nip: nipVal, country: ccVal, refresh: refreshVal });
     const c = res.company || {};
     if (c.country) buyerCountryInput.value = c.country;
     if (c.nip) buyerNipInput.value = c.country && c.country !== "PL" ? (c.vat_id || c.nip) : c.nip;
@@ -255,10 +257,11 @@ async function lookupNip() {
     const parts = [c.name || c.vat_id || c.nip];
     if (c.vat_status) parts.push("VAT: " + c.vat_status);
     if (c.source) parts.push("źródło: " + c.source + (c.via ? " via " + c.via : ""));
-    if (c.cache && c.cache.hit) parts.push(c.cache.stale ? "⚠ cache stale" : "cache: HIT");
+    const isStale = !!(c.cache && c.cache.stale);
+    if (c.cache && c.cache.hit) parts.push(isStale ? "cache: STALE" : "cache: HIT");
     else if (c.cache) parts.push("cache: MISS");
     nipStatus.textContent = "Zweryfikowano (" + parts.join(" · ") + ").";
-    nipStatus.className = "status ok";
+    nipStatus.className = isStale ? "status warn" : "status ok";
   } catch (e) {
     nipStatus.textContent = e.message;
     nipStatus.className = "status err";

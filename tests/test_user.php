@@ -360,8 +360,22 @@ try {
     assertTrue(
         str_contains($authHtml, 'id="lookupNipBtn"')
         && str_contains($authHtml, 'id="nipStatus"')
+        && str_contains($authHtml, 'id="nipRefreshCheck"')
+        && str_contains($authHtml, 'status warn')
+        && str_contains($authHtml, 'cache: HIT')
         && str_contains($authHtml, '/api.php?op=orders/export.csv'),
-        'authenticated form renders NIP lookup and CSV export UI'
+        'authenticated form renders NIP lookup, cache stale UI, and CSV export'
+    );
+
+    $summary = $store->summarizeByCustomer((string)$actorA['sub']);
+    $expectedGross = (int)$order['gross_minor'] + (int)$ordRouter['gross_minor'];
+    assertTrue(
+        ($summary['total_orders'] ?? 0) === 2
+        && ($summary['by_status']['paid'] ?? 0) === 2
+        && ($summary['totals']['gross_minor'] ?? 0) === $expectedGross
+        && ($summary['paid_gross_minor'] ?? 0) === $expectedGross
+        && ($store->summarizeByCustomer((string)$actorB['sub'])['total_orders'] ?? -1) === 0,
+        'UserStore::summarizeByCustomer aggregates counts and B2B minor totals'
     );
 
     assertTrue(UserRenderer::escapeCsvCell('=SUM(A1)') === "'=SUM(A1)", 'CSV formula = escaped');
@@ -545,6 +559,9 @@ PHP
             @file_get_contents("http://127.0.0.1:{$port}/api.php?op=orders/export.csv", false, $ctx);
             assertTrue(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated orders/export.csv returns 401');
 
+            @file_get_contents("http://127.0.0.1:{$port}/api.php?op=orders/summary", false, $ctx);
+            assertTrue(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated orders/summary returns 401');
+
             @file_get_contents("http://127.0.0.1:{$port}/", false, $ctx);
             $userHdrs = strtolower(implode("\n", $http_response_header ?? []));
             assertTrue(str_contains($userHdrs, 'content-security-policy:'), 'user index emits CSP header');
@@ -575,6 +592,7 @@ PHP
         assertTrue($invokeLocalPhp($pubDir . '/api.php', ['op' => 'nip/lookup', 'nip' => '5260250274'], $uEnv, $sessDir)['status'] === 401, 'unauthenticated nip/lookup returns 401 without loopback');
         assertTrue($invokeLocalPhp($pubDir . '/api.php', ['op' => 'orders/proforma/view', 'id' => 'ord_123'], $uEnv, $sessDir)['status'] === 401, 'unauthenticated orders/proforma/view returns 401 without loopback');
         assertTrue($invokeLocalPhp($pubDir . '/api.php', ['op' => 'orders/export.csv'], $uEnv, $sessDir)['status'] === 401, 'unauthenticated orders/export.csv returns 401 without loopback');
+        assertTrue($invokeLocalPhp($pubDir . '/api.php', ['op' => 'orders/summary'], $uEnv, $sessDir)['status'] === 401, 'unauthenticated orders/summary returns 401 without loopback');
 
         $idxRes = $invokeLocalPhp($pubDir . '/index.php', [], $uEnv, $sessDir);
         assertTrue($idxRes['status'] === 200 && str_contains($idxRes['body'], 'user.oqlos.com'), 'user index renders portal without loopback');

@@ -154,6 +154,40 @@ SQL);
         return $stmt->fetchAll() ?: [];
     }
 
+    public function summarizeByCustomer(string $sub): array
+    {
+        $orders = $this->listByCustomer($sub);
+        $byStatus = [];
+        $net = 0;
+        $vat = 0;
+        $gross = 0;
+        $paidGross = 0;
+        foreach ($orders as $ord) {
+            $st = (string)($ord['status'] ?? 'unknown');
+            $byStatus[$st] = ($byStatus[$st] ?? 0) + 1;
+            $n = (int)($ord['net_minor'] ?? 0);
+            $v = (int)($ord['vat_minor'] ?? 0);
+            $g = (int)($ord['gross_minor'] ?? 0);
+            $net += $n;
+            $vat += $v;
+            $gross += $g;
+            if ($st === 'paid') {
+                $paidGross += $g;
+            }
+        }
+        return [
+            'total_orders' => count($orders),
+            'by_status' => $byStatus,
+            'currency' => 'PLN',
+            'totals' => [
+                'net_minor' => $net,
+                'vat_minor' => $vat,
+                'gross_minor' => $gross,
+            ],
+            'paid_gross_minor' => $paidGross,
+        ];
+    }
+
     public function issueProforma(string $orderId, string $customerSub): array
     {
         $order = $this->getOrder($orderId);
