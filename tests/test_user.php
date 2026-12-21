@@ -161,6 +161,20 @@ try {
         && !in_array('oqlos-legacy-disabled', array_column($enabledFiltered, 'id'), true),
         'findEnabledPackages drops packages marked enabled === false'
     );
+    // 1a-bis. isKnownPackage: pure existence check delegating to findPackage()
+    assertTrue(UserCatalog::isKnownPackage($cfg, 'oqlos-hardware-rig') === true, 'isKnownPackage returns true for a package id present in the catalog');
+    assertTrue(UserCatalog::isKnownPackage($cfg, 'oqlos-unknown-plan') === false, 'isKnownPackage returns false for an id missing from the catalog');
+    assertTrue(UserCatalog::isKnownPackage($cfg, '') === false, 'isKnownPackage returns false for an empty id');
+    assertTrue(
+        UserCatalog::isKnownPackage($cfgDisabled, 'oqlos-legacy-disabled') === false
+        && UserCatalog::isKnownPackage($cfgDisabled, 'oqlos-lab-start') === true,
+        'isKnownPackage treats disabled package ids as unknown'
+    );
+    $cfgSnapshot = $cfg;
+    foreach (['oqlos-lab-start', 'oqlos-hardware-rig', 'oqlos-dsllm-studio', 'oqlos-enterprise-gxp'] as $knownId) {
+        assertTrue(UserCatalog::isKnownPackage($cfg, $knownId) === true, "isKnownPackage recognizes {$knownId}");
+    }
+    assertTrue($cfg === $cfgSnapshot, 'isKnownPackage does not mutate the passed config array');
     // 1b. Public OpenAPI endpoint (GET op=openapi) documents API without weakening 401 gates
     $apiScript = dirname(__DIR__) . '/app/public/api.php';
     $cfgDisabledFile = $tmpDir . '/user-disabled.config.php';

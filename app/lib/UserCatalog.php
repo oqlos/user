@@ -186,6 +186,15 @@ final class UserCatalog
     }
 
     /**
+     * Pure existence check: true when the given id matches a package in the
+     * resolved catalog. Delegates to findPackage(); never mutates $cfg.
+     */
+    public static function isKnownPackage(array $cfg, string $id): bool
+    {
+        return self::findPackage($cfg, $id) !== null;
+    }
+
+    /**
      * Pure catalog view: returns only packages whose enabled flag is not explicitly false.
      *
      * @param array<string, mixed> $cfg
