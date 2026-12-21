@@ -127,6 +127,22 @@ try {
         && $intentIdProbe === 'pay_9f8e7d6c5b4a',
         'isValidIntentId is pure: repeated calls are deterministic and the input value is never mutated'
     );
+    // 0c. Pure UserRenderer::escapeHtml escapes HTML special characters (ENT_QUOTES | ENT_SUBSTITUTE, UTF-8)
+    assertTrue(UserRenderer::escapeHtml('') === '', 'escapeHtml returns an empty string for empty input');
+    assertTrue(UserRenderer::escapeHtml('plain text 123') === 'plain text 123', 'escapeHtml leaves characters without special meaning untouched');
+    assertTrue(UserRenderer::escapeHtml('<div>') === '&lt;div&gt;', 'escapeHtml escapes angle brackets');
+    assertTrue(UserRenderer::escapeHtml('a&b') === 'a&amp;b', 'escapeHtml escapes ampersands');
+    assertTrue(UserRenderer::escapeHtml('say "hi"') === 'say &quot;hi&quot;', 'escapeHtml escapes double quotes');
+    assertTrue(UserRenderer::escapeHtml("it's") === 'it&#039;s', 'escapeHtml escapes single quotes via ENT_QUOTES');
+    assertTrue(UserRenderer::escapeHtml('<a href="x?t=1&v=2">ok</a>') === '&lt;a href=&quot;x?t=1&amp;v=2&quot;&gt;ok&lt;/a&gt;', 'escapeHtml escapes a full element including attribute context');
+    assertTrue(UserRenderer::escapeHtml("caf\xC3\xA9") === "caf\xC3\xA9", 'escapeHtml preserves valid multibyte UTF-8 sequences');
+    assertTrue(UserRenderer::escapeHtml("bad\xB1utf") === "bad\u{FFFD}utf", 'escapeHtml substitutes invalid UTF-8 bytes with U+FFFD instead of returning an empty string (ENT_SUBSTITUTE)');
+    $escapeProbe = '<img src=x onerror="alert(1)">';
+    assertTrue(
+        UserRenderer::escapeHtml($escapeProbe) === UserRenderer::escapeHtml($escapeProbe)
+        && $escapeProbe === '<img src=x onerror="alert(1)">',
+        'escapeHtml is pure: repeated calls are deterministic and the input value is never mutated'
+    );
     // 1. Config & catalog sync fallback + live versions.json sync
     $versionsFile = $tmpDir . '/versions.json';
     $customProfile = [

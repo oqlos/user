@@ -9,9 +9,17 @@ namespace Oqlos\User;
  */
 final class UserRenderer
 {
+    /**
+     * Pure HTML escaping helper: htmlspecialchars() with ENT_QUOTES | ENT_SUBSTITUTE and UTF-8; safe for element and attribute contexts.
+     */
+    public static function escapeHtml(string $value): string
+    {
+        return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    }
+
     private static function h(string $v): string
     {
-        return htmlspecialchars($v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        return self::escapeHtml($v);
     }
 
     public static function render(array $cfg, array $packages, ?array $actor, string $csrf, string $selectedPlan = '', string $orderId = ''): string
