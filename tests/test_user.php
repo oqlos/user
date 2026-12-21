@@ -203,6 +203,27 @@ try {
 
     $proforma = $store->issueProforma($order['id'], $actorA['sub']);
     assertTrue($proforma['status'] === 'awaiting_transfer' && str_starts_with($proforma['payment_reference'], 'OQL-'), 'B2B proforma issued');
+    // 3a. UserStore::findByReference — case-sensitive exact payment_reference lookup
+    $byRef = $store->findByReference((string)$proforma['payment_reference']);
+    assertTrue(
+        $byRef !== null
+        && $byRef['id'] === $order['id']
+        && $byRef['customer_sub'] === $actorA['sub']
+        && $byRef['status'] === 'awaiting_transfer',
+        'findByReference returns the order row for an exact payment_reference match'
+    );
+    assertTrue(
+        $store->findByReference(strtolower((string)$proforma['payment_reference'])) === null,
+        'findByReference is case-sensitive: lowercased reference does not match'
+    );
+    assertTrue(
+        $store->findByReference(substr((string)$proforma['payment_reference'], 0, -1)) === null,
+        'findByReference requires a full exact reference (no prefix match)'
+    );
+    assertTrue(
+        $store->findByReference('') === null && $store->findByReference('OQL-000000-NOPE') === null,
+        'findByReference returns null for empty or unknown references'
+    );
     $xssOrder = array_merge($proforma, [
         'buyer_name' => '<script>alert(1)</script> Sp. z o.o.',
         'buyer_address' => 'ul. Testowa 1"><img src=x onerror=alert(2)>',

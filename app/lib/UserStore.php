@@ -147,6 +147,20 @@ SQL);
         return is_array($row) ? $row : null;
     }
 
+    /**
+     * Case-sensitive exact lookup of an order by its B2B payment reference (e.g. OQL-YYYYMM-XXXXXXXX).
+     */
+    public function findByReference(string $ref): ?array
+    {
+        if ($ref === '') {
+            return null;
+        }
+        $stmt = $this->pdo->prepare('SELECT * FROM orders WHERE payment_reference = :ref LIMIT 1');
+        $stmt->execute([':ref' => $ref]);
+        $row = $stmt->fetch();
+        return is_array($row) ? $row : null;
+    }
+
     public function listByCustomer(string $sub): array
     {
         $stmt = $this->pdo->prepare('SELECT * FROM orders WHERE customer_sub = :sub ORDER BY created_at DESC');
