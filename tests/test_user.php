@@ -163,6 +163,25 @@ try {
     );
     // 1b. Public OpenAPI endpoint (GET op=openapi) documents API without weakening 401 gates
     $apiScript = dirname(__DIR__) . '/app/public/api.php';
+    $cfgDisabledFile = $tmpDir . '/user-disabled.config.php';
+    file_put_contents($cfgDisabledFile, "<?php\nreturn " . var_export($cfgDisabled, true) . ";\n");
+    $catDisabledResp = $invokeLocalPhp($apiScript, ['op' => 'catalog'], ['OQLOS_USER_CONFIG' => $cfgDisabledFile], $sessDir);
+    $catDisabledJson = json_decode((string)$catDisabledResp['body'], true);
+    assertTrue(
+        $catDisabledResp['status'] === 200
+        && is_array($catDisabledJson)
+        && count($catDisabledJson['packages'] ?? []) === 1
+        && ($catDisabledJson['packages'][0]['id'] ?? '') === 'oqlos-lab-start',
+        'op=catalog uses findEnabledPackages() to exclude disabled packages'
+    );
+    $hzDisabledResp = $invokeLocalPhp($apiScript, ['op' => 'healthz'], ['OQLOS_USER_CONFIG' => $cfgDisabledFile], $sessDir);
+    $hzDisabledJson = json_decode((string)$hzDisabledResp['body'], true);
+    assertTrue(
+        $hzDisabledResp['status'] === 200
+        && is_array($hzDisabledJson)
+        && ($hzDisabledJson['packages_count'] ?? null) === 1,
+        'op=healthz packages_count counts only enabled packages via findEnabledPackages()'
+    );
     $openapiResp = $invokeLocalPhp($apiScript, ['op' => 'openapi'], ['OQLOS_USER_CONFIG' => $cfgFile], $sessDir);
     assertTrue($openapiResp['status'] === 200, 'openapi endpoint is public and returns 200');
     $openapiDoc = json_decode((string)$openapiResp['body'], true);
@@ -936,6 +955,13 @@ PHP
             assertTrue(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated orders/proforma/view returns 401');
 
             $ctxAuth = stream_context_create(['http' => ['ignore_errors' => true, 'header' => "Cookie: oqlos_user_sid={$authSid}\r\n"]]);
+            $badNipRaw = (string)@file_get_contents("http://127.0.0.1:{$port}/api.php?op=nip/lookup&nip=1234567890&country=PL", false, $ctxAuth);
+            $badNipJson = json_decode($badNipRaw, true);
+            assertTrue(
+                str_contains($http_response_header[0] ?? '', '422')
+                && is_array($badNipJson) && ($badNipJson['ok'] ?? true) === false,
+                'authenticated nip/lookup fast-fails invalid PL NIP with HTTP 422 before router call'
+            );
             $profViewBody = (string)@file_get_contents("http://127.0.0.1:{$port}/api.php?op=orders/proforma/view&id=" . rawurlencode((string)$order['id']), false, $ctxAuth);
             $profHdrs = strtolower(implode("\n", $http_response_header ?? []));
             assertTrue(
@@ -1015,6 +1041,18 @@ PHP
 
         assertTrue($invokeLocalPhp($pubDir . '/api.php', ['op' => 'orders'], $uEnv, $sessDir)['status'] === 401, 'unauthenticated orders returns 401 without loopback');
         assertTrue($invokeLocalPhp($pubDir . '/api.php', ['op' => 'nip/lookup', 'nip' => '5260250274'], $uEnv, $sessDir)['status'] === 401, 'unauthenticated nip/lookup returns 401 without loopback');
+        $badNipCli = $invokeLocalPhp(
+            $pubDir . '/api.php',
+            ['op' => 'nip/lookup', 'nip' => '1234567890', 'country' => 'PL'],
+            $uEnv,
+            $sessDir,
+            ['HTTP_COOKIE' => 'oqlos_user_sid=' . $authSid]
+        );
+        $badNipCliJson = json_decode($badNipCli['body'], true);
+        assertTrue(
+            $badNipCli['status'] === 422 && is_array($badNipCliJson) && ($badNipCliJson['ok'] ?? true) === false,
+            'authenticated nip/lookup fast-fails invalid PL NIP with HTTP 422 without loopback'
+        );
         assertTrue($invokeLocalPhp($pubDir . '/api.php', ['op' => 'orders/proforma/view', 'id' => 'ord_123'], $uEnv, $sessDir)['status'] === 401, 'unauthenticated orders/proforma/view returns 401 without loopback');
 
         $authProfRes = $invokeLocalPhp(

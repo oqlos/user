@@ -65,7 +65,7 @@ try {
     if ($op === 'healthz' && $method === 'GET') {
         $packagesCount = null;
         try {
-            $packagesCount = count(UserCatalog::packages($cfg));
+            $packagesCount = count(UserCatalog::findEnabledPackages($cfg));
         } catch (\Throwable) {
             // Health endpoint stays available even when catalog sync fails.
         }
@@ -170,7 +170,7 @@ try {
     }
 
     if ($op === 'catalog' && $method === 'GET') {
-        $sendCacheableJson(['ok' => true, 'packages' => UserCatalog::packages($cfg)]);
+        $sendCacheableJson(['ok' => true, 'packages' => UserCatalog::findEnabledPackages($cfg)]);
     }
 
     if ($op === 'auth/login' && $method === 'GET') {
@@ -227,6 +227,10 @@ try {
             $refresh = is_array($body) && !empty($body['refresh']);
         } else {
             $sendJson(405, ['ok' => false, 'error' => 'Wymagana metoda GET lub POST.']);
+        }
+        $countryUpper = strtoupper(trim($country));
+        if (($countryUpper === '' || $countryUpper === 'PL') && !NipLookup::isValidPlNip($nip)) {
+            $sendJson(422, ['ok' => false, 'error' => 'Nieprawidłowy numer NIP (błędna suma kontrolna lub format).']);
         }
         $company = NipLookup::lookupViaRouter($cfg, $nip, $country, $refresh);
         $sendJson(200, ['ok' => true, 'company' => $company]);
