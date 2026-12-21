@@ -157,15 +157,25 @@ try {
 
     $proforma = $store->issueProforma($order['id'], $actorA['sub']);
     assertTrue($proforma['status'] === 'awaiting_transfer' && str_starts_with($proforma['payment_reference'], 'OQL-'), 'B2B proforma issued');
-    $xssOrder = array_merge($proforma, ['buyer_name' => '<script>alert(1)</script> Sp. z o.o.']);
+    $xssOrder = array_merge($proforma, [
+        'buyer_name' => '<script>alert(1)</script> Sp. z o.o.',
+        'buyer_address' => 'ul. Testowa 1"><img src=x onerror=alert(2)>',
+    ]);
     $proformaHtml = UserRenderer::renderProforma($xssOrder);
     assertTrue(
         str_contains($proformaHtml, 'prototypowanie.pl')
         && str_contains($proformaHtml, (string)$proforma['payment_reference'])
         && str_contains($proformaHtml, '11 931,00 PLN')
         && str_contains($proformaHtml, '&lt;script&gt;alert(1)&lt;/script&gt;')
-        && !str_contains($proformaHtml, '<script>alert(1)</script>'),
-        'renderProforma emits seller, reference, gross PLN amount and escapes HTML'
+        && !str_contains($proformaHtml, '<script>alert(1)</script>')
+        && str_contains($proformaHtml, 'ul. Testowa 1&quot;&gt;&lt;img src=x onerror=alert(2)&gt;')
+        && !str_contains($proformaHtml, '<img src=x onerror=alert(2)>')
+        && !str_contains($proformaHtml, 'Testowa 1"><img'),
+        'renderProforma emits seller, reference, gross PLN amount and HTML-entity escapes malicious buyer_name/buyer_address'
+    );
+    assertTrue(
+        str_contains($proformaHtml, '<meta name="robots" content="noindex, nofollow">'),
+        'renderProforma head emits noindex, nofollow robots meta'
     );
 
     // Signed webhook test
