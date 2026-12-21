@@ -255,6 +255,33 @@ try {
         assertTrue($anonResp['status'] === 401, "op={$gatedOp} without session is still gated with 401");
     }
 
+    // 1b2. UserAuth pure e-mail masker (first local-part char + fixed '***', no length leak)
+    assertTrue(UserAuth::maskEmail('jan.kowalski@example.com') === 'j***@example.com', 'maskEmail keeps only the first local-part character');
+    assertTrue(UserAuth::maskEmail('a@b.pl') === 'a***@b.pl', 'maskEmail handles the shortest valid address');
+    assertTrue(
+        UserAuth::maskEmail('jane@example.com') === 'j***@example.com'
+        && UserAuth::maskEmail('john.smith@example.com') === 'j***@example.com',
+        'maskEmail uses a fixed *** so local-part length never leaks'
+    );
+    assertTrue(UserAuth::maskEmail('JANE.DOE@EXAMPLE.COM') === 'j***@example.com', 'maskEmail lowercases the kept character and the domain');
+    assertTrue(UserAuth::maskEmail('  jan@example.com  ') === 'j***@example.com', 'maskEmail trims surrounding whitespace before masking');
+    $sessionStatusBeforeMask = session_status();
+    assertTrue(UserAuth::maskEmail('jan@example.com') === 'j***@example.com', 'maskEmail masks without starting a session');
+    assertTrue(session_status() === $sessionStatusBeforeMask, 'maskEmail is pure and leaves session status untouched');
+    foreach ([
+        '',
+        '   ',
+        'not-an-email',
+        '@example.com',
+        'jan@',
+        'jan@@example.com',
+        'jan example.com',
+        "jan@example.com\r\nBcc: evil@oqlos.com",
+        '<script>alert(1)</script>@evil.pl',
+    ] as $badEmail) {
+        assertTrue(UserAuth::maskEmail($badEmail) === '', 'maskEmail returns empty string for empty/invalid e-mail ' . var_export($badEmail, true));
+    }
+
     // 1c. UserAuth strict identifier sanitizers (valid ids pass, traversal/XSS rejected)
     assertTrue(UserAuth::sanitizePlanId('oqlos-lab-start') === 'oqlos-lab-start', 'sanitizePlanId accepts a valid lowercase slug');
     assertTrue(UserAuth::sanitizePlanId('  plan-2024  ') === 'plan-2024', 'sanitizePlanId trims surrounding whitespace before validating');
