@@ -224,6 +224,19 @@ SQL);
         return $counts;
     }
 
+    /**
+     * Read-only count of persisted orders for a single customer subject.
+     */
+    public function countCustomerOrders(string $customerSub): int
+    {
+        if ($customerSub === '') {
+            return 0;
+        }
+        $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM orders WHERE customer_sub = :sub');
+        $stmt->execute([':sub' => $customerSub]);
+        return (int)$stmt->fetchColumn();
+    }
+
     public function issueProforma(string $orderId, string $customerSub): array
     {
         $order = $this->getOrder($orderId);

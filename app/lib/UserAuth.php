@@ -103,6 +103,31 @@ final class UserAuth
         return preg_match('/^[A-Za-z0-9_-]{1,64}$/', $raw) === 1 ? $raw : '';
     }
 
+    /**
+     * Privacy-safe email masker for audit logs and telemetry.
+     * Keeps the first local-part character followed by a fixed '***' (never
+     * leaking local-part length) and lowercased domain; returns '' for empty
+     * or invalid addresses.
+     */
+    public static function maskEmail(string $email): string
+    {
+        $clean = trim($email);
+        if ($clean === '' || strpbrk($clean, "\r\n\t ") !== false || filter_var($clean, FILTER_VALIDATE_EMAIL) === false) {
+            return '';
+        }
+        $at = strrpos($clean, '@');
+        if ($at === false || $at < 1) {
+            return '';
+        }
+        $local = strtolower(substr($clean, 0, $at));
+        $domain = strtolower(substr($clean, $at + 1));
+        if ($local === '' || $domain === '') {
+            return '';
+        }
+        $first = function_exists('mb_substr') ? mb_substr($local, 0, 1, 'UTF-8') : substr($local, 0, 1);
+        return $first . '***@' . $domain;
+    }
+
     private static function b64url(string $bin): string
     {
         return rtrim(strtr(base64_encode($bin), '+/', '-_'), '=');

@@ -289,6 +289,27 @@ try {
         assertTrue(UserAuth::sanitizeOrderId($badOrderId) === '', 'sanitizeOrderId rejects unsafe order id: ' . $badOrderId);
     }
 
+    // 1d. UserAuth::maskEmail privacy-safe audit helper
+    assertTrue(UserAuth::maskEmail('alpha@example.com') === 'a***@example.com', 'maskEmail masks standard address');
+    assertTrue(UserAuth::maskEmail('  Alice.LongName@Example.COM  ') === 'a***@example.com', 'maskEmail trims and lowercases domain and local prefix');
+    assertTrue(UserAuth::maskEmail('x@oqlos.com') === 'x***@oqlos.com', 'maskEmail handles single-char local part');
+    assertTrue(
+        strlen(UserAuth::maskEmail('ab@oqlos.com')) === strlen(UserAuth::maskEmail('abcdefghijklmnop@oqlos.com')),
+        'maskEmail uses fixed-length *** mask without leaking local-part length'
+    );
+    foreach ([
+        '',
+        '   ',
+        'no-at-sign',
+        '@oqlos.com',
+        'user@',
+        'a@b@c.pl',
+        'bad user@oqlos.com',
+        "a@oqlos.com\nbcc:x",
+    ] as $badEmail) {
+        assertTrue(UserAuth::maskEmail($badEmail) === '', 'maskEmail returns empty string for invalid email');
+    }
+
     // 2. B2B VAT calculations
     $vatPl = UserCatalog::computeVat(790000, 'PL', 'PL1234567890');
     assertTrue($vatPl['vat_bps'] === 2300 && $vatPl['vat_minor'] === 181700 && $vatPl['gross_minor'] === 971700, 'PL 23% VAT exact');
@@ -337,8 +358,12 @@ try {
 
     // 3b. countOrdersByStatus aggregates order counts by status across all customers
     assertTrue($store->countOrdersByStatus() === ['created' => 1], 'countOrdersByStatus returns created => 1 for the first order');
+    assertTrue($store->countCustomerOrders($actorA['sub']) === 1, 'countCustomerOrders returns 1 for actorA after first order');
+    assertTrue($store->countCustomerOrders($actorB['sub']) === 0, 'countCustomerOrders returns 0 for actorB with no orders');
+    assertTrue($store->countCustomerOrders('') === 0 && $store->countCustomerOrders('usr_missing') === 0, 'countCustomerOrders returns 0 for empty or unknown sub');
     $countsStore = new UserStore($tmpDir . '/orders-counts.sqlite');
     assertTrue($countsStore->countOrdersByStatus() === [], 'countOrdersByStatus returns empty array on empty orders table');
+    assertTrue($countsStore->countCustomerOrders($actorA['sub']) === 0, 'countCustomerOrders returns 0 on empty orders table');
     $countsOrderA = $countsStore->createOrder($actorA, $rig, [
         'buyer_name' => 'Counters Sp. z o.o.',
         'buyer_nip' => 'PL1234567890',
@@ -361,6 +386,12 @@ try {
     assertTrue(
         $countsByStatus === ['awaiting_transfer' => 1, 'created' => 1],
         'countOrdersByStatus groups order counts by status across all customers'
+    );
+    assertTrue(
+        $countsStore->countCustomerOrders($actorA['sub']) === 1
+        && $countsStore->countCustomerOrders($actorB['sub']) === 1
+        && $countsStore->countCustomerOrders('usr_unknown') === 0,
+        'countCustomerOrders counts orders per customer accurately'
     );
 
     $isolated = false;
@@ -486,6 +517,12 @@ try {
         'buyer_country' => 'PL',
         'tenant_slug' => 'router01.oqlos.local',
     ]);
+    assertTrue(
+        $store->countCustomerOrders($actorA['sub']) === 2
+        && $store->countCustomerOrders($actorA['sub']) === count($store->listByCustomer($actorA['sub']))
+        && $store->countCustomerOrders($actorB['sub']) === 0,
+        'countCustomerOrders matches listByCustomer count after second order'
+    );
     $routedCreate = PayClient::createSession($routerPayCfg, [
         'external_order_id' => $ordRouter['id'],
         'plan_id' => $ordRouter['plan_id'],
