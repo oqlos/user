@@ -28,6 +28,50 @@ final class NipLookup
         return $mod !== 10 && $mod === (int)$digits[9];
     }
 
+    /**
+     * Pure normalization of PL NIP and EU VAT-ID strings without throwing on invalid input.
+     */
+    public static function normalizeVat(string $raw, string $country = 'PL'): array
+    {
+        $clean = strtoupper((string)preg_replace('/[\s.\-\/]+/', '', trim($raw)));
+        $cc = strtoupper(trim($country));
+        if ($cc === '' || preg_match('/^[A-Z]{2}$/', $cc) !== 1) {
+            $cc = 'PL';
+        }
+        if ($cc === 'EL') {
+            $cc = 'GR';
+        }
+        if ($clean === '') {
+            return [
+                'country' => $cc,
+                'vies_country' => $cc === 'GR' ? 'EL' : $cc,
+                'number' => '',
+                'vat_id' => '',
+                'valid' => false,
+            ];
+        }
+
+        if (preg_match('/^([A-Z]{2})([A-Z0-9]{6,14})$/', $clean, $m) === 1) {
+            $isoCountry = $m[1] === 'EL' ? 'GR' : $m[1];
+            $number = $m[2];
+        } else {
+            $isoCountry = $cc;
+            $number = $clean;
+        }
+
+        $valid = $isoCountry === 'PL'
+            ? self::validatePlChecksum($number)
+            : preg_match('/^[A-Z0-9]{6,14}$/', $number) === 1;
+
+        return [
+            'country' => $isoCountry,
+            'vies_country' => $isoCountry === 'GR' ? 'EL' : $isoCountry,
+            'number' => $number,
+            'vat_id' => $isoCountry . $number,
+            'valid' => $valid,
+        ];
+    }
+
     public static function normalize(string $rawNip, string $country = 'PL'): array
     {
         $clean = strtoupper((string)preg_replace('/[\s.\-\/]+/', '', trim($rawNip)));

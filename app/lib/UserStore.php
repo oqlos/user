@@ -323,6 +323,34 @@ SQL);
         return $order;
     }
 
+    /**
+     * Return chronological order audit events with decoded detail JSON.
+     */
+    public function listEvents(string $orderId): array
+    {
+        $id = trim($orderId);
+        if ($id === '') {
+            return [];
+        }
+        $stmt = $this->pdo->prepare(
+            'SELECT id, order_id, event_type, detail_json, created_at FROM order_events WHERE order_id = :oid ORDER BY id ASC'
+        );
+        $stmt->execute([':oid' => $id]);
+        $rows = $stmt->fetchAll() ?: [];
+        $out = [];
+        foreach ($rows as $row) {
+            $decoded = json_decode((string)($row['detail_json'] ?? '{}'), true);
+            $out[] = [
+                'id' => (int)$row['id'],
+                'order_id' => (string)$row['order_id'],
+                'event_type' => (string)$row['event_type'],
+                'detail' => is_array($decoded) ? $decoded : [],
+                'created_at' => (string)$row['created_at'],
+            ];
+        }
+        return $out;
+    }
+
     private function logEvent(string $orderId, string $eventType, array $detail): void
     {
         $stmt = $this->pdo->prepare('INSERT INTO order_events (order_id, event_type, detail_json, created_at) VALUES (:oid, :ev, :det, :now)');

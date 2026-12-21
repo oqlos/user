@@ -225,6 +225,18 @@ try {
     $ent = json_decode((string)$paid['entitlement_json'], true);
     assertTrue(is_array($ent) && ($ent['schema'] ?? '') === 'oqlos.entitlement/v1' && !empty($ent['hmac_sha256']), 'oqlos.entitlement/v1 schema & HMAC valid');
 
+    $events = $store->listEvents((string)$order['id']);
+    assertTrue(
+        count($events) === 3
+        && array_column($events, 'event_type') === ['order.created', 'payment.awaiting_transfer', 'payment.paid']
+        && $events[0]['id'] < $events[1]['id'] && $events[1]['id'] < $events[2]['id']
+        && ($events[0]['detail']['plan_id'] ?? '') === 'oqlos-hardware-rig'
+        && ($events[1]['detail']['mode'] ?? '') === 'b2b_proforma'
+        && ($events[2]['detail']['provider'] ?? '') === 'stripe_sandbox',
+        'UserStore::listEvents returns chronological created/proforma/paid audit trail with decoded detail JSON'
+    );
+    assertTrue($store->listEvents('ord_0000000000000000') === [] && $store->listEvents('') === [], 'UserStore::listEvents returns empty array for unknown or blank order id');
+
     // 3b. Central router payment flow (api.prototypowanie.pl -> pay.oqlos.com handoff, status sync & router webhook)
     $routerPayCfg = array_merge($cfg, [
         'pay_base_url' => 'https://pay.oqlos.com',
@@ -332,6 +344,31 @@ try {
     assertTrue(NipLookup::validatePlChecksum('5260250274'), 'valid PL NIP checksum accepted');
     assertTrue(!NipLookup::validatePlChecksum('1234567890'), 'invalid PL NIP checksum rejected');
     assertTrue(!NipLookup::validatePlChecksum('5250001009'), 'mod-10 invalid PL NIP rejected');
+
+    $normPl = NipLookup::normalizeVat('PL 526-025-02-74', 'PL');
+    assertTrue(
+        $normPl['country'] === 'PL' && $normPl['number'] === '5260250274'
+        && $normPl['vat_id'] === 'PL5260250274' && $normPl['valid'] === true,
+        'normalizeVat cleans spaced/dashed PL NIP'
+    );
+    $normPlDots = NipLookup::normalizeVat('526.025.02.74', 'PL');
+    assertTrue($normPlDots['country'] === 'PL' && $normPlDots['number'] === '5260250274' && $normPlDots['valid'] === true, 'normalizeVat strips dots on PL NIP');
+    $normPlBad = NipLookup::normalizeVat('123-456-78-90', 'PL');
+    assertTrue($normPlBad['valid'] === false, 'normalizeVat marks invalid PL checksum as valid=false');
+    $normDe = NipLookup::normalizeVat('de 129-274-202', 'PL');
+    assertTrue(
+        $normDe['country'] === 'DE' && $normDe['vies_country'] === 'DE'
+        && $normDe['number'] === '129274202' && $normDe['vat_id'] === 'DE129274202' && $normDe['valid'] === true,
+        'normalizeVat detects DE prefix over default PL country'
+    );
+    $normEl = NipLookup::normalizeVat('EL 094014201', 'GR');
+    assertTrue(
+        $normEl['country'] === 'GR' && $normEl['vies_country'] === 'EL'
+        && $normEl['vat_id'] === 'GR094014201' && $normEl['valid'] === true,
+        'normalizeVat maps EL VAT prefix to GR ISO country and EL VIES code'
+    );
+    $normEmpty = NipLookup::normalizeVat('', 'PL');
+    assertTrue($normEmpty['valid'] === false && $normEmpty['vat_id'] === '', 'normalizeVat handles empty input cleanly');
 
     $mfCalled = '';
     $mfCompany = NipLookup::lookup('PL 526-025-02-74', 'PL', function (string $url) use (&$mfCalled): array {
