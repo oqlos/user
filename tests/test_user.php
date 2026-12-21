@@ -170,6 +170,40 @@ try {
         assertTrue($anonResp['status'] === 401, "op={$gatedOp} without session is still gated with 401");
     }
 
+    // 1c. UserAuth strict identifier sanitizers (valid ids pass, traversal/XSS rejected)
+    assertTrue(UserAuth::sanitizePlanId('oqlos-lab-start') === 'oqlos-lab-start', 'sanitizePlanId accepts a valid lowercase slug');
+    assertTrue(UserAuth::sanitizePlanId('  plan-2024  ') === 'plan-2024', 'sanitizePlanId trims surrounding whitespace before validating');
+    assertTrue(UserAuth::sanitizePlanId(str_repeat('a', 48)) === str_repeat('a', 48), 'sanitizePlanId accepts the maximum 48-character slug');
+    foreach ([
+        '',
+        '../etc/passwd',
+        '..%2F..%2Fetc%2Fpasswd',
+        'plans/../../admin',
+        '<script>alert(1)</script>',
+        '"><img src=x onerror=alert(1)>',
+        "plan'; DROP TABLE plans; --",
+        'Plan With Spaces',
+        'UPPER-CASE-PLAN',
+        str_repeat('a', 49),
+    ] as $badPlan) {
+        assertTrue(UserAuth::sanitizePlanId($badPlan) === '', 'sanitizePlanId rejects unsafe plan id: ' . $badPlan);
+    }
+    assertTrue(UserAuth::sanitizeOrderId('ord_5f1c9a7b3d2e4f6a') === 'ord_5f1c9a7b3d2e4f6a', 'sanitizeOrderId accepts an underscore order id');
+    assertTrue(UserAuth::sanitizeOrderId('OQL-202401-AB12') === 'OQL-202401-AB12', 'sanitizeOrderId accepts uppercase letters and hyphens');
+    assertTrue(UserAuth::sanitizeOrderId(str_repeat('a', 64)) === str_repeat('a', 64), 'sanitizeOrderId accepts the maximum 64-character id');
+    foreach ([
+        '',
+        '../orders/123',
+        'orders/123',
+        'ord"><img src=x onerror=alert(1)>',
+        '<script>alert(1)</script>',
+        "ord'; DROP TABLE orders; --",
+        "ord\tinjected",
+        str_repeat('a', 65),
+    ] as $badOrderId) {
+        assertTrue(UserAuth::sanitizeOrderId($badOrderId) === '', 'sanitizeOrderId rejects unsafe order id: ' . $badOrderId);
+    }
+
     // 2. B2B VAT calculations
     $vatPl = UserCatalog::computeVat(790000, 'PL', 'PL1234567890');
     assertTrue($vatPl['vat_bps'] === 2300 && $vatPl['vat_minor'] === 181700 && $vatPl['gross_minor'] === 971700, 'PL 23% VAT exact');

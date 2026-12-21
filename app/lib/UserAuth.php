@@ -75,6 +75,34 @@ final class UserAuth
         }
     }
 
+    /**
+     * Strict allow-list sanitizer for subscription plan identifiers.
+     * Returns the trimmed id, or '' when input contains characters outside
+     * the lowercase slug alphabet (blocks traversal and markup injection).
+     */
+    public static function sanitizePlanId(string $raw): string
+    {
+        $raw = trim($raw);
+        if ($raw === '' || strlen($raw) > 48) {
+            return '';
+        }
+        return preg_match('/^[a-z0-9-]{1,48}$/', $raw) === 1 ? $raw : '';
+    }
+
+    /**
+     * Strict allow-list sanitizer for internal order identifiers.
+     * Returns the trimmed id, or '' when input contains characters outside
+     * the safe [A-Za-z0-9_-] alphabet (blocks traversal and markup injection).
+     */
+    public static function sanitizeOrderId(string $raw): string
+    {
+        $raw = trim($raw);
+        if ($raw === '' || strlen($raw) > 64) {
+            return '';
+        }
+        return preg_match('/^[A-Za-z0-9_-]{1,64}$/', $raw) === 1 ? $raw : '';
+    }
+
     private static function b64url(string $bin): string
     {
         return rtrim(strtr(base64_encode($bin), '+/', '-_'), '=');
@@ -139,7 +167,7 @@ final class UserAuth
         }
         $state = self::b64url(random_bytes(32));
         $verifier = self::b64url(random_bytes(48));
-        $cleanPlan = preg_match('/^[a-z0-9-]{1,48}$/', $returnPlan) === 1 ? $returnPlan : '';
+        $cleanPlan = self::sanitizePlanId($returnPlan);
         $_SESSION['oauth_flow'] = [
             'state' => $state,
             'verifier' => $verifier,
