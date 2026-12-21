@@ -86,11 +86,14 @@ try {
             'security' => ['GET', 'public', 'Polityka zgłaszania luk bezpieczeństwa (security.txt, RFC 9116).'],
             'catalog' => ['GET', 'public', 'Katalog pakietów OqlOS zsynchronizowany z versions.json.'],
             'session' => ['GET', 'public', 'Stan sesji PersonAuth oraz token CSRF; dla gości authenticated=false.'],
+            'nip/lookup' => ['GET', 'session', 'Wyszukiwanie danych firmy (NIP / VAT-UE) przez centralny router z cache.'],
             'orders' => ['GET', 'session', 'Lista zamówień klienta; parametr sync=1 odświeża statusy płatności.'],
             'orders/create' => ['POST', 'session+csrf', 'Tworzy zamówienie: tryb wyceny, proforma B2B lub sesja płatnicza pay.oqlos.com.'],
             'orders/summary' => ['GET', 'session', 'Podsumowanie agregowane zamówień klienta.'],
+            'orders/events' => ['GET', 'session', 'Chronologiczny dziennik audytu zdarzeń zamówienia klienta (id w parametrze zapytania).'],
             'orders/proforma' => ['POST', 'session+csrf', 'Wystawia proformę B2B dla istniejącego zamówienia (order_id w ciele JSON).'],
             'orders/proforma/view' => ['GET', 'session', 'Podgląd HTML proformy zamówienia (id w parametrze zapytania).'],
+            'orders/entitlement' => ['GET', 'session', 'Pobieranie podpisanego pliku poświadczenia licencji oqlos.entitlement/v1 (id w parametrze zapytania).'],
             'orders/export.csv' => ['GET', 'session', 'Eksport CSV zamówień klienta.'],
         ];
         $paths = [];
@@ -108,8 +111,13 @@ try {
             if ($name === 'orders') {
                 $params[] = ['name' => 'sync', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'string']];
             }
-            if ($name === 'orders/proforma/view') {
+            if (in_array($name, ['orders/proforma/view', 'orders/entitlement', 'orders/events'], true)) {
                 $params[] = ['name' => 'id', 'in' => 'query', 'required' => true, 'schema' => ['type' => 'string']];
+            }
+            if ($name === 'nip/lookup') {
+                $params[] = ['name' => 'nip', 'in' => 'query', 'required' => true, 'schema' => ['type' => 'string']];
+                $params[] = ['name' => 'country', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'string']];
+                $params[] = ['name' => 'refresh', 'in' => 'query', 'required' => false, 'schema' => ['type' => 'string']];
             }
             $paths['/api.php?op=' . $name] = [
                 strtolower($verb) => [
@@ -121,9 +129,9 @@ try {
                 ],
             ];
         }
-        $sendJson(200, [
+        $sendCacheableJson([
             'ok' => true,
-            'openapi' => '3.0.3',
+            'openapi' => '3.1.0',
             'info' => [
                 'title' => 'oqlos/user API',
                 'version' => 'oqlos.user/v1',
@@ -136,7 +144,7 @@ try {
                     'personauth_session' => [
                         'type' => 'apiKey',
                         'in' => 'cookie',
-                        'name' => (string)(getenv('OQLOS_USER_SESSION_NAME') ?: 'PHPSESSID'),
+                        'name' => (string)(getenv('OQLOS_USER_SESSION_NAME') ?: 'oqlos_user_sid'),
                         'description' => 'Sesja PHP ustanawiana po bezhasłowym logowaniu PersonAuth (OIDC + PKCE S256).',
                     ],
                 ],
@@ -254,6 +262,8 @@ try {
         }
         header('Content-Type: application/json; charset=utf-8');
         header('Content-Disposition: attachment; filename="oqlos-entitlement-' . $ord['id'] . '.json"');
+        header('X-Robots-Tag: noindex, nofollow');
+        header('Cache-Control: no-store', true);
         echo $ord['entitlement_json'];
         exit;
     }
@@ -287,6 +297,19 @@ try {
 
     if ($op === 'orders/summary' && $method === 'GET') {
         $sendJson(200, ['ok' => true, 'summary' => $store->summarizeByCustomer((string)$actor['sub'])]);
+    }
+
+    if ($op === 'orders/events' && $method === 'GET') {
+        $id = trim((string)($_GET['id'] ?? ''));
+        $ord = $store->getOrder($id);
+        if ($ord === null || (string)$ord['customer_sub'] !== (string)$actor['sub']) {
+            $sendJson(404, ['ok' => false, 'error' => 'Nie znaleziono zamówienia.']);
+        }
+        $sendJson(200, [
+            'ok' => true,
+            'order_id' => (string)$ord['id'],
+            'events' => $store->listEvents((string)$ord['id']),
+        ]);
     }
 
     if ($op === 'orders/proforma' && $method === 'POST') {

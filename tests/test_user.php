@@ -139,18 +139,32 @@ try {
     $openapiResp = $invokeLocalPhp($apiScript, ['op' => 'openapi'], ['OQLOS_USER_CONFIG' => $cfgFile], $sessDir);
     assertTrue($openapiResp['status'] === 200, 'openapi endpoint is public and returns 200');
     $openapiDoc = json_decode((string)$openapiResp['body'], true);
-    assertTrue(is_array($openapiDoc) && ($openapiDoc['ok'] ?? false) === true, 'openapi returns ok=true JSON document');
+    assertTrue(
+        is_array($openapiDoc)
+        && ($openapiDoc['ok'] ?? false) === true
+        && ($openapiDoc['openapi'] ?? '') === '3.1.0'
+        && ($openapiDoc['components']['securitySchemes']['personauth_session']['name'] ?? '') === 'oqlos_user_sid',
+        'openapi returns OpenAPI 3.1.0 JSON document with oqlos_user_sid cookie scheme'
+    );
+    $oaEtagInit = '"' . hash('sha256', (string)$openapiResp['body']) . '"';
+    $oa304Init = $invokeLocalPhp($apiScript, ['op' => 'openapi'], ['OQLOS_USER_CONFIG' => $cfgFile], $sessDir, ['HTTP_IF_NONE_MATCH' => $oaEtagInit]);
+    assertTrue($oa304Init['status'] === 304 && $oa304Init['body'] === '', 'openapi honors HTTP_IF_NONE_MATCH 304');
+    $oa200MismatchInit = $invokeLocalPhp($apiScript, ['op' => 'openapi'], ['OQLOS_USER_CONFIG' => $cfgFile], $sessDir, ['HTTP_IF_NONE_MATCH' => '"mismatch"']);
+    assertTrue($oa200MismatchInit['status'] === 200, 'openapi returns 200 on mismatched If-None-Match');
     foreach ([
         'healthz' => ['get', 'public'],
         'openapi' => ['get', 'public'],
         'security' => ['get', 'public'],
         'catalog' => ['get', 'public'],
         'session' => ['get', 'public'],
+        'nip/lookup' => ['get', 'session'],
         'orders' => ['get', 'session'],
         'orders/create' => ['post', 'session+csrf'],
         'orders/summary' => ['get', 'session'],
+        'orders/events' => ['get', 'session'],
         'orders/proforma' => ['post', 'session+csrf'],
         'orders/proforma/view' => ['get', 'session'],
+        'orders/entitlement' => ['get', 'session'],
         'orders/export.csv' => ['get', 'session'],
     ] as $docOp => [$docVerb, $docAuth]) {
         $docEntry = $openapiDoc['paths']['/api.php?op=' . $docOp][$docVerb] ?? null;
@@ -757,6 +771,29 @@ PHP
             );
 
             $ctx = stream_context_create(['http' => ['ignore_errors' => true]]);
+            $oaLoopRaw = (string)@file_get_contents("http://127.0.0.1:{$port}/api.php?op=openapi", false, $ctx);
+            $oaLoop = json_decode($oaLoopRaw, true);
+            $oaLoopEtag = '';
+            $oaLoopCc = '';
+            foreach ($http_response_header ?? [] as $hdr) {
+                if (stripos($hdr, 'ETag:') === 0) {
+                    $oaLoopEtag = trim(substr($hdr, 5));
+                } elseif (stripos($hdr, 'Cache-Control:') === 0) {
+                    $oaLoopCc = strtolower($hdr);
+                }
+            }
+            assertTrue(
+                is_array($oaLoop)
+                && ($oaLoop['openapi'] ?? '') === '3.1.0'
+                && ($oaLoop['components']['securitySchemes']['personauth_session']['name'] ?? '') === 'oqlos_user_sid'
+                && $oaLoopEtag === '"' . hash('sha256', $oaLoopRaw) . '"'
+                && str_contains($oaLoopCc, 'public') && str_contains($oaLoopCc, 'max-age=60'),
+                'openapi endpoint returns OpenAPI 3.1.0 with oqlos_user_sid scheme and deterministic SHA-256 ETag'
+            );
+            $ctxOa304 = stream_context_create(['http' => ['ignore_errors' => true, 'header' => "If-None-Match: {$oaLoopEtag}\r\n"]]);
+            $oaLoop304Body = (string)@file_get_contents("http://127.0.0.1:{$port}/api.php?op=openapi", false, $ctxOa304);
+            assertTrue(str_contains($http_response_header[0] ?? '', '304') && $oaLoop304Body === '', 'openapi returns 304 Not Modified on matching If-None-Match');
+
             $catRaw = (string)@file_get_contents("http://127.0.0.1:{$port}/api.php?op=catalog", false, $ctx);
             $cat = json_decode($catRaw, true);
             $catEtag = '';
@@ -810,6 +847,33 @@ PHP
             @file_get_contents("http://127.0.0.1:{$port}/api.php?op=orders/summary", false, $ctx);
             assertTrue(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated orders/summary returns 401');
 
+            @file_get_contents("http://127.0.0.1:{$port}/api.php?op=orders/events&id=ord_123", false, $ctx);
+            assertTrue(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated orders/events returns 401');
+
+            $evRaw = (string)@file_get_contents("http://127.0.0.1:{$port}/api.php?op=orders/events&id=" . rawurlencode((string)$order['id']), false, $ctxAuth);
+            $evHdrs = strtolower(implode("\n", $http_response_header ?? []));
+            $evJson = json_decode($evRaw, true);
+            assertTrue(
+                str_contains($http_response_header[0] ?? '', '200')
+                && str_contains($evHdrs, 'cache-control: no-store')
+                && ($evJson['ok'] ?? false) === true
+                && array_column($evJson['events'] ?? [], 'event_type') === ['order.created', 'payment.awaiting_transfer', 'payment.paid'],
+                'authenticated orders/events returns chronological order events with Cache-Control: no-store'
+            );
+
+            @file_get_contents("http://127.0.0.1:{$port}/api.php?op=orders/events&id=ord_0000000000000000", false, $ctxAuth);
+            assertTrue(str_contains($http_response_header[0] ?? '', '404'), 'unknown order id on orders/events returns 404');
+
+            $entBody = (string)@file_get_contents("http://127.0.0.1:{$port}/api.php?op=orders/entitlement&id=" . rawurlencode((string)$order['id']), false, $ctxAuth);
+            $entHdrs = strtolower(implode("\n", $http_response_header ?? []));
+            assertTrue(
+                str_contains($http_response_header[0] ?? '', '200')
+                && str_contains($entHdrs, 'x-robots-tag: noindex, nofollow')
+                && str_contains($entHdrs, 'cache-control: no-store')
+                && str_contains($entBody, 'oqlos.entitlement/v1'),
+                'authenticated orders/entitlement sets X-Robots-Tag noindex and Cache-Control: no-store'
+            );
+
             @file_get_contents("http://127.0.0.1:{$port}/", false, $ctx);
             $userHdrs = strtolower(implode("\n", $http_response_header ?? []));
             assertTrue(str_contains($userHdrs, 'content-security-policy:'), 'user index emits CSP header');
@@ -861,6 +925,43 @@ PHP
 
         assertTrue($invokeLocalPhp($pubDir . '/api.php', ['op' => 'orders/export.csv'], $uEnv, $sessDir)['status'] === 401, 'unauthenticated orders/export.csv returns 401 without loopback');
         assertTrue($invokeLocalPhp($pubDir . '/api.php', ['op' => 'orders/summary'], $uEnv, $sessDir)['status'] === 401, 'unauthenticated orders/summary returns 401 without loopback');
+        assertTrue($invokeLocalPhp($pubDir . '/api.php', ['op' => 'orders/events', 'id' => 'ord_123'], $uEnv, $sessDir)['status'] === 401, 'unauthenticated orders/events returns 401 without loopback');
+
+        $evCliRes = $invokeLocalPhp(
+            $pubDir . '/api.php',
+            ['op' => 'orders/events', 'id' => (string)$order['id']],
+            $uEnv,
+            $sessDir,
+            ['HTTP_COOKIE' => 'oqlos_user_sid=' . $authSid]
+        );
+        $evCliJson = json_decode($evCliRes['body'], true);
+        assertTrue(
+            $evCliRes['status'] === 200
+            && ($evCliJson['ok'] ?? false) === true
+            && array_column($evCliJson['events'] ?? [], 'event_type') === ['order.created', 'payment.awaiting_transfer', 'payment.paid'],
+            'authenticated orders/events returns chronological order events without loopback'
+        );
+        assertTrue(
+            $invokeLocalPhp(
+                $pubDir . '/api.php',
+                ['op' => 'orders/events', 'id' => 'ord_0000000000000000'],
+                $uEnv,
+                $sessDir,
+                ['HTTP_COOKIE' => 'oqlos_user_sid=' . $authSid]
+            )['status'] === 404,
+            'unknown order id on orders/events returns 404 without loopback'
+        );
+        $entCliRes = $invokeLocalPhp(
+            $pubDir . '/api.php',
+            ['op' => 'orders/entitlement', 'id' => (string)$order['id']],
+            $uEnv,
+            $sessDir,
+            ['HTTP_COOKIE' => 'oqlos_user_sid=' . $authSid]
+        );
+        assertTrue(
+            $entCliRes['status'] === 200 && str_contains($entCliRes['body'], 'oqlos.entitlement/v1'),
+            'authenticated orders/entitlement returns entitlement JSON without loopback'
+        );
 
         $idxRes = $invokeLocalPhp($pubDir . '/index.php', [], $uEnv, $sessDir);
         assertTrue($idxRes['status'] === 200 && str_contains($idxRes['body'], 'user.oqlos.com'), 'user index renders portal without loopback');
