@@ -126,6 +126,7 @@ try {
     foreach ([
         'healthz' => ['get', 'public'],
         'openapi' => ['get', 'public'],
+        'security' => ['get', 'public'],
         'catalog' => ['get', 'public'],
         'session' => ['get', 'public'],
         'orders' => ['get', 'session'],
@@ -140,6 +141,13 @@ try {
     }
     $healthResp = $invokeLocalPhp($apiScript, ['op' => 'healthz'], ['OQLOS_USER_CONFIG' => $cfgFile], $sessDir);
     assertTrue($healthResp['status'] === 200 && str_contains((string)$healthResp['body'], '"service":"oqlos-user"'), 'healthz remains public');
+    $securityResp = $invokeLocalPhp($apiScript, ['op' => 'security'], ['OQLOS_USER_CONFIG' => $cfgFile], $sessDir);
+    assertTrue($securityResp['status'] === 200, 'op=security is public and returns 200');
+    assertTrue(
+        str_starts_with((string)$securityResp['body'], 'Contact: mailto:security@oqlos.com')
+        && preg_match('/^Expires: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/m', (string)$securityResp['body']) === 1,
+        'op=security serves RFC 9116 security.txt with Contact and Expires fields'
+    );
     foreach (['orders', 'orders/summary'] as $gatedOp) {
         $anonResp = $invokeLocalPhp($apiScript, ['op' => $gatedOp], ['OQLOS_USER_CONFIG' => $cfgFile], $sessDir);
         assertTrue($anonResp['status'] === 401, "op={$gatedOp} without session is still gated with 401");

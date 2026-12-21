@@ -71,6 +71,7 @@ try {
         $ops = [
             'healthz' => ['GET', 'public', 'Status usługi oraz wersja schematu oqlos.user/v1.'],
             'openapi' => ['GET', 'public', 'Niniejszy dokument opisu API.'],
+            'security' => ['GET', 'public', 'Polityka zgłaszania luk bezpieczeństwa (security.txt, RFC 9116).'],
             'catalog' => ['GET', 'public', 'Katalog pakietów OqlOS zsynchronizowany z versions.json.'],
             'session' => ['GET', 'public', 'Stan sesji PersonAuth oraz token CSRF; dla gości authenticated=false.'],
             'orders' => ['GET', 'session', 'Lista zamówień klienta; parametr sync=1 odświeża statusy płatności.'],
@@ -114,7 +115,7 @@ try {
             'info' => [
                 'title' => 'oqlos/user API',
                 'version' => 'oqlos.user/v1',
-                'description' => 'Panel klienta OqlOS (user.oqlos.com). Operacje publiczne: healthz, openapi, catalog, session. '
+                'description' => 'Panel klienta OqlOS (user.oqlos.com). Operacje publiczne: healthz, openapi, security, catalog, session. '
                     . 'Pozostałe operacje zwracają 401 bez sesji PersonAuth, a metody POST dodatkowo wymagają tokenu CSRF (403).',
             ],
             'servers' => [['url' => $basePath . '/api.php']],
@@ -130,6 +131,22 @@ try {
             ],
             'paths' => $paths,
         ]);
+    }
+
+    if ($op === 'security' && $method === 'GET') {
+        header('Content-Type: text/plain; charset=utf-8');
+        header('Cache-Control: public, max-age=3600, must-revalidate', true);
+        $securityLines = [
+            'Contact: mailto:security@oqlos.com',
+            'Preferred-Languages: PL, EN',
+        ];
+        $canonicalBase = rtrim((string)($cfg['base_url'] ?? ''), '/');
+        if ($canonicalBase !== '') {
+            $securityLines[] = 'Canonical: ' . $canonicalBase . '/api.php?op=security';
+        }
+        $securityLines[] = 'Expires: ' . gmdate('Y-m-d\TH:i:s\Z', time() + 7 * 86400);
+        echo implode("\n", $securityLines) . "\n";
+        exit;
     }
 
     if ($op === 'catalog' && $method === 'GET') {
