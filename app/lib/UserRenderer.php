@@ -188,6 +188,17 @@ async function loadOrders() {
       a.textContent = "Przejdź do płatności";
       div.appendChild(a);
     }
+    if (o.payment_reference && o.status !== "quote_requested") {
+      const pf = document.createElement("a");
+      pf.className = "btn";
+      pf.style.marginTop = "8px";
+      pf.style.marginLeft = "8px";
+      pf.target = "_blank";
+      pf.rel = "noopener";
+      pf.href = "/api.php?op=orders/proforma/view&id=" + encodeURIComponent(o.id);
+      pf.textContent = "Proforma (HTML / PDF)";
+      div.appendChild(pf);
+    }
     ordersBox.appendChild(div);
   }
 }
@@ -282,5 +293,107 @@ loadOrders();
 </script>' : '') . "\n"
             . '</body>' . "\n"
             . '</html>' . "\n";
+    }
+
+    public static function renderProforma(array $order): string
+    {
+        $fmt = static fn (int $minor): string => number_format($minor / 100, 2, ',', ' ') . ' PLN';
+        $ref = self::h((string)($order['payment_reference'] ?: ('OQL-' . gmdate('Ym') . '-' . strtoupper(substr((string)($order['id'] ?? ''), 4, 8)))));
+        $orderId = self::h((string)($order['id'] ?? ''));
+        $planName = self::h((string)($order['plan_name'] ?? ''));
+        $tenantSlug = self::h((string)($order['tenant_slug'] ?? ''));
+        $buyerName = self::h((string)($order['buyer_name'] ?? ''));
+        $buyerNip = self::h((string)($order['buyer_nip'] ?? '-'));
+        $buyerAddress = self::h((string)($order['buyer_address'] ?? '-'));
+        $buyerCountry = self::h((string)($order['buyer_country'] ?? 'PL'));
+        $buyerEmail = self::h((string)($order['customer_email'] ?? ''));
+        $status = self::h((string)($order['status'] ?? ''));
+        $issuedDate = self::h(substr((string)($order['created_at'] ?? gmdate('c')), 0, 10));
+        $netStr = self::h($fmt((int)($order['net_minor'] ?? 0)));
+        $vatRate = (int)round(((int)($order['vat_bps'] ?? 0)) / 100);
+        $vatStr = self::h($fmt((int)($order['vat_minor'] ?? 0)));
+        $grossStr = self::h($fmt((int)($order['gross_minor'] ?? 0)));
+
+        return <<<HTML
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Proforma {$ref} — OqlOS (prototypowanie.pl)</title>
+  <style>
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f8fafc;color:#0f172a;margin:0;padding:28px 18px}
+    .sheet{max-width:820px;margin:0 auto;background:#fff;border:1px solid #cbd5e1;border-radius:10px;padding:28px}
+    .top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:2px solid #0f172a;padding-bottom:16px;margin-bottom:20px}
+    .parties{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-bottom:22px}
+    .box{border:1px solid #e2e8f0;border-radius:8px;padding:14px}
+    h1{margin:0 0 6px;font-size:1.35rem} h2{margin:0 0 8px;font-size:.92rem;text-transform:uppercase;letter-spacing:.05em;color:#475569}
+    table{width:100%;border-collapse:collapse;margin-top:8px}
+    th,td{border:1px solid #cbd5e1;padding:10px 12px;text-align:left;font-size:.93rem}
+    th{background:#f1f5f9}
+    .num{text-align:right;white-space:nowrap}
+    .actions{margin-top:20px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+    .btn{padding:10px 16px;border-radius:8px;border:1px solid #0f172a;background:#0f172a;color:#fff;font-weight:600;cursor:pointer;text-decoration:none}
+    @media print{body{background:#fff;padding:0}.sheet{border:none}.actions{display:none}}
+  </style>
+</head>
+<body>
+  <div class="sheet">
+    <div class="top">
+      <div>
+        <h1>Dokument Proforma B2B: {$ref}</h1>
+        <div>Zamówienie: <strong>{$orderId}</strong> &bull; Status: <strong>{$status}</strong></div>
+      </div>
+      <div style="text-align:right">
+        <div>Data wystawienia: <strong>{$issuedDate}</strong></div>
+        <div>Kanał: <strong>user.oqlos.com</strong></div>
+      </div>
+    </div>
+    <div class="parties">
+      <div class="box">
+        <h2>Sprzedawca / Operator rozliczeń</h2>
+        <div><strong>prototypowanie.pl</strong></div>
+        <div>Operator rozliczeniowy platformy OqlOS</div>
+        <div>Rozliczenia B2B &amp; API: https://api.prototypowanie.pl</div>
+      </div>
+      <div class="box">
+        <h2>Nabywca</h2>
+        <div><strong>{$buyerName}</strong></div>
+        <div>NIP / VAT ID: {$buyerNip} ({$buyerCountry})</div>
+        <div>Adres: {$buyerAddress}</div>
+        <div>E-mail: {$buyerEmail}</div>
+      </div>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th>Pozycja / Pakiet</th>
+          <th>Stanowisko (tenant)</th>
+          <th class="num">Netto</th>
+          <th class="num">VAT</th>
+          <th class="num">Kwota VAT</th>
+          <th class="num">Brutto</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>{$planName}</td>
+          <td>{$tenantSlug}</td>
+          <td class="num">{$netStr}</td>
+          <td class="num">{$vatRate}%</td>
+          <td class="num">{$vatStr}</td>
+          <td class="num"><strong>{$grossStr}</strong></td>
+        </tr>
+      </tbody>
+    </table>
+    <p style="margin-top:16px;font-size:.9rem;color:#334155">Tytuł płatności / referencja B2B: <strong>{$ref}</strong>. Po zaksięgowaniu płatności poświadczenie <code>oqlos.entitlement/v1</code> będzie dostępne do pobrania w portalu klienta.</p>
+    <div class="actions">
+      <a href="/?order={$orderId}" style="color:#0284c7;text-decoration:none">&larr; Powrót do user.oqlos.com</a>
+      <button class="btn" type="button" onclick="window.print()">Drukuj / Zapisz PDF</button>
+    </div>
+  </div>
+</body>
+</html>
+HTML;
     }
 }

@@ -12,12 +12,14 @@ require_once $libDir . '/UserAuth.php';
 require_once $libDir . '/UserStore.php';
 require_once $libDir . '/PayClient.php';
 require_once $libDir . '/NipLookup.php';
+require_once $libDir . '/UserRenderer.php';
 
 use Oqlos\User\NipLookup;
 use Oqlos\User\PayClient;
 use Oqlos\User\UserAuth;
 use Oqlos\User\UserCatalog;
 use Oqlos\User\UserConfig;
+use Oqlos\User\UserRenderer;
 use Oqlos\User\UserStore;
 
 header('X-Content-Type-Options: nosniff');
@@ -134,6 +136,22 @@ try {
         header('Content-Type: application/json; charset=utf-8');
         header('Content-Disposition: attachment; filename="oqlos-entitlement-' . $ord['id'] . '.json"');
         echo $ord['entitlement_json'];
+        exit;
+    }
+
+    if ($op === 'orders/proforma/view' && $method === 'GET') {
+        $id = trim((string)($_GET['id'] ?? ''));
+        $ord = $store->getOrder($id);
+        if ($ord === null || (string)$ord['customer_sub'] !== (string)$actor['sub']) {
+            $sendJson(404, ['ok' => false, 'error' => 'Nie znaleziono zamówienia.']);
+        }
+        if ((string)$ord['status'] === 'quote_requested') {
+            $sendJson(409, ['ok' => false, 'error' => 'Zamówienie w trybie wyceny nie posiada dokumentu Proforma.']);
+        }
+        header('Content-Type: text/html; charset=utf-8');
+        header('X-Frame-Options: DENY');
+        header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'");
+        echo UserRenderer::renderProforma($ord);
         exit;
     }
 

@@ -93,6 +93,16 @@ try {
 
     $proforma = $store->issueProforma($order['id'], $actorA['sub']);
     assertTrue($proforma['status'] === 'awaiting_transfer' && str_starts_with($proforma['payment_reference'], 'OQL-'), 'B2B proforma issued');
+    $xssOrder = array_merge($proforma, ['buyer_name' => '<script>alert(1)</script> Sp. z o.o.']);
+    $proformaHtml = UserRenderer::renderProforma($xssOrder);
+    assertTrue(
+        str_contains($proformaHtml, 'prototypowanie.pl')
+        && str_contains($proformaHtml, (string)$proforma['payment_reference'])
+        && str_contains($proformaHtml, '11 931,00 PLN')
+        && str_contains($proformaHtml, '&lt;script&gt;alert(1)&lt;/script&gt;')
+        && !str_contains($proformaHtml, '<script>alert(1)</script>'),
+        'renderProforma emits seller, reference, gross PLN amount and escapes HTML'
+    );
 
     // Signed webhook test
     $webhookBody = (string)json_encode([
@@ -350,6 +360,9 @@ try {
 
         @file_get_contents("http://127.0.0.1:{$port}/api.php?op=nip/lookup&nip=5260250274", false, $ctx);
         assertTrue(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated nip/lookup returns 401');
+
+        @file_get_contents("http://127.0.0.1:{$port}/api.php?op=orders/proforma/view&id=ord_123", false, $ctx);
+        assertTrue(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated orders/proforma/view returns 401');
 
         @file_get_contents("http://127.0.0.1:{$port}/", false, $ctx);
         $userHdrs = strtolower(implode("\n", $http_response_header ?? []));
