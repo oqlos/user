@@ -33,6 +33,30 @@ $sendJson = static function (int $status, array $payload): never {
     exit;
 };
 
+$sendCacheableJson = static function (array $payload): never {
+    $body = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    $body = is_string($body) ? $body : '{}';
+    $etag = '"' . hash('sha256', $body) . '"';
+    header('ETag: ' . $etag);
+    header('Cache-Control: public, max-age=60, must-revalidate', true);
+
+    $ifNoneMatch = trim((string)($_SERVER['HTTP_IF_NONE_MATCH'] ?? ''));
+    if ($ifNoneMatch !== '') {
+        foreach (explode(',', $ifNoneMatch) as $candidate) {
+            $tag = trim($candidate);
+            if ($tag === '*' || $tag === $etag || $tag === 'W/' . $etag) {
+                http_response_code(304);
+                exit;
+            }
+        }
+    }
+
+    http_response_code(200);
+    header('Content-Type: application/json; charset=utf-8');
+    echo $body;
+    exit;
+};
+
 try {
     $op = (string)($_GET['op'] ?? '');
     $method = (string)($_SERVER['REQUEST_METHOD'] ?? 'GET');
@@ -109,7 +133,7 @@ try {
     }
 
     if ($op === 'catalog' && $method === 'GET') {
-        $sendJson(200, ['ok' => true, 'packages' => UserCatalog::packages($cfg)]);
+        $sendCacheableJson(['ok' => true, 'packages' => UserCatalog::packages($cfg)]);
     }
 
     if ($op === 'auth/login' && $method === 'GET') {
@@ -215,6 +239,8 @@ try {
             $sendJson(409, ['ok' => false, 'error' => 'Zamówienie w trybie wyceny nie posiada dokumentu Proforma.']);
         }
         header('Content-Type: text/html; charset=utf-8');
+        header('X-Robots-Tag: noindex, nofollow');
+        header('Cache-Control: no-store', true);
         header('X-Frame-Options: DENY');
         header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'");
         echo UserRenderer::renderProforma($ord);

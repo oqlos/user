@@ -33,12 +33,32 @@ if (!mkdir($sessDir, 0700, true)) {
     exit(1);
 }
 
-$invokeLocalPhp = static function (string $script, array $query, array $env, string $sessionDir): array {
+// NOTE: PHP CLI SAPI always returns [] from headers_list(). Assert HTTP headers (ETag/Cache-Control/X-Robots-Tag) ONLY in the $canBindLoopback branch; use $extraServer (TEST_EXTRA_SERVER) in the CLI fallback branch to test HTTP_IF_NONE_MATCH -> 304, HTTP_COOKIE sessions, and status/body.
+$invokeLocalPhp = static function (string $script, array $query, array $env, string $sessionDir, array $extraServer = []): array {
     $runner = <<<'PHP'
 parse_str(getenv('TEST_QUERY') ?: '', $_GET);
 $_REQUEST = $_GET;
 $_SERVER['REQUEST_METHOD'] = 'GET';
 $_SERVER['REQUEST_URI'] = '/' . basename((string)getenv('TEST_SCRIPT')) . ((getenv('TEST_QUERY') ?: '') !== '' ? '?' . getenv('TEST_QUERY') : '');
+$extraRaw = getenv('TEST_EXTRA_SERVER');
+if (is_string($extraRaw) && $extraRaw !== '') {
+    $extraDecoded = json_decode($extraRaw, true);
+    if (is_array($extraDecoded)) {
+        foreach ($extraDecoded as $k => $v) {
+            if (is_string($k) && is_scalar($v)) {
+                $_SERVER[$k] = (string)$v;
+            }
+        }
+    }
+}
+if (!empty($_SERVER['HTTP_COOKIE'])) {
+    foreach (explode(';', (string)$_SERVER['HTTP_COOKIE']) as $cookiePair) {
+        $kv = explode('=', trim($cookiePair), 2);
+        if (count($kv) === 2 && $kv[0] !== '') {
+            $_COOKIE[trim($kv[0])] = urldecode(trim($kv[1]));
+        }
+    }
+}
 register_shutdown_function(static function (): void {
     fwrite(STDERR, "\n__HTTP_CODE__=" . (int)(http_response_code() ?: 200) . "\n");
 });
@@ -52,6 +72,7 @@ PHP;
         array_merge(getenv(), $env, [
             'TEST_SCRIPT' => $script,
             'TEST_QUERY' => http_build_query($query),
+            'TEST_EXTRA_SERVER' => json_encode($extraServer, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) ?: '{}',
         ])
     );
     assertTrue(is_resource($proc), "started php subprocess for {$script}");
@@ -448,6 +469,20 @@ try {
     // 5. HTTP smoke tests (or seccomp CLI fallback when loopback sockets are blocked)
     $pubDir = dirname(__DIR__) . '/app/public';
     $libDir = dirname(__DIR__) . '/app/lib';
+    $authSid = bin2hex(random_bytes(16));
+    $seedProc = proc_open(
+        ['php', '-d', 'session.save_path=' . $sessDir, '-r', 'session_name("oqlos_user_sid"); session_id(getenv("SEED_SID")); session_start(); $_SESSION["user"] = ["sub" => getenv("SEED_SUB"), "email" => getenv("SEED_EMAIL"), "exp" => time() + 3600]; session_write_close();'],
+        [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+        $seedPipes,
+        $tmpDir,
+        array_merge(getenv(), ['SEED_SID' => $authSid, 'SEED_SUB' => (string)$actorA['sub'], 'SEED_EMAIL' => (string)$actorA['email']])
+    );
+    assertTrue(is_resource($seedProc), 'seeded session subprocess started');
+    fclose($seedPipes[0]);
+    fclose($seedPipes[1]);
+    fclose($seedPipes[2]);
+    assertTrue(proc_close($seedProc) === 0, 'seeded PersonAuth session written to sessDir');
+
     $probeErr = 0;
     $probeErrStr = '';
     $probeSock = @stream_socket_server('tcp://127.0.0.1:0', $probeErr, $probeErrStr);
@@ -520,9 +555,10 @@ echo json_encode(['ok' => false, 'error' => 'unknown op']);
 PHP
         );
         $cmd = sprintf(
-            'OQLOS_USER_CONFIG=%s OQLOS_USER_LIB_DIR=%s php -S 127.0.0.1:%d -t %s >/dev/null 2>&1 & echo $!',
+            'OQLOS_USER_CONFIG=%s OQLOS_USER_LIB_DIR=%s php -d session.save_path=%s -S 127.0.0.1:%d -t %s >/dev/null 2>&1 & echo $!',
             escapeshellarg($cfgFile),
             escapeshellarg($libDir),
+            escapeshellarg($sessDir),
             $port,
             escapeshellarg($pubDir)
         );
@@ -578,13 +614,32 @@ PHP
                 'PayClient::fetchStatus verified end-to-end against loopback HMAC mock router'
             );
 
-            $cat = json_decode((string)@file_get_contents("http://127.0.0.1:{$port}/api.php?op=catalog"), true);
-            assertTrue(is_array($cat) && count($cat['packages'] ?? []) === 4, 'catalog endpoint returns 4 packages');
+            $ctx = stream_context_create(['http' => ['ignore_errors' => true]]);
+            $catRaw = (string)@file_get_contents("http://127.0.0.1:{$port}/api.php?op=catalog", false, $ctx);
+            $cat = json_decode($catRaw, true);
+            $catEtag = '';
+            $catCc = '';
+            foreach ($http_response_header ?? [] as $hdr) {
+                if (stripos($hdr, 'ETag:') === 0) {
+                    $catEtag = trim(substr($hdr, 5));
+                } elseif (stripos($hdr, 'Cache-Control:') === 0) {
+                    $catCc = strtolower($hdr);
+                }
+            }
+            assertTrue(
+                is_array($cat)
+                && count($cat['packages'] ?? []) === 4
+                && $catEtag === '"' . hash('sha256', $catRaw) . '"'
+                && str_contains($catCc, 'public') && str_contains($catCc, 'max-age=60'),
+                'catalog endpoint returns 4 packages with deterministic SHA-256 ETag and public Cache-Control'
+            );
+            $ctxCat304 = stream_context_create(['http' => ['ignore_errors' => true, 'header' => "If-None-Match: {$catEtag}\r\n"]]);
+            $cat304Body = (string)@file_get_contents("http://127.0.0.1:{$port}/api.php?op=catalog", false, $ctxCat304);
+            assertTrue(str_contains($http_response_header[0] ?? '', '304') && $cat304Body === '', 'catalog returns 304 Not Modified on matching If-None-Match');
 
             $sess = json_decode((string)@file_get_contents("http://127.0.0.1:{$port}/api.php?op=session"), true);
             assertTrue(is_array($sess) && $sess['authenticated'] === false && !empty($sess['csrf']), 'session reports unauthenticated + csrf');
 
-            $ctx = stream_context_create(['http' => ['ignore_errors' => true]]);
             @file_get_contents("http://127.0.0.1:{$port}/api.php?op=orders", false, $ctx);
             assertTrue(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated orders returns 401');
 
@@ -593,6 +648,19 @@ PHP
 
             @file_get_contents("http://127.0.0.1:{$port}/api.php?op=orders/proforma/view&id=ord_123", false, $ctx);
             assertTrue(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated orders/proforma/view returns 401');
+
+            $ctxAuth = stream_context_create(['http' => ['ignore_errors' => true, 'header' => "Cookie: oqlos_user_sid={$authSid}\r\n"]]);
+            $profViewBody = (string)@file_get_contents("http://127.0.0.1:{$port}/api.php?op=orders/proforma/view&id=" . rawurlencode((string)$order['id']), false, $ctxAuth);
+            $profHdrs = strtolower(implode("\n", $http_response_header ?? []));
+            assertTrue(
+                str_contains($http_response_header[0] ?? '', '200')
+                && str_contains($profHdrs, 'x-robots-tag: noindex, nofollow')
+                && str_contains($profHdrs, 'cache-control: no-store')
+                && str_contains($profHdrs, 'x-frame-options: deny')
+                && str_contains($profHdrs, 'content-security-policy:')
+                && str_contains($profViewBody, '<meta name="robots" content="noindex, nofollow">'),
+                'authenticated orders/proforma/view emits X-Robots-Tag, Cache-Control: no-store, CSP, and noindex HTML'
+            );
 
             @file_get_contents("http://127.0.0.1:{$port}/api.php?op=orders/export.csv", false, $ctx);
             assertTrue(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated orders/export.csv returns 401');
@@ -620,8 +688,14 @@ PHP
         $hzRes = $invokeLocalPhp($pubDir . '/api.php', ['op' => 'healthz'], $uEnv, $sessDir);
         assertTrue($hzRes['status'] === 200 && str_contains($hzRes['body'], '"oqlos-user"'), 'healthz responded ok:true without loopback');
 
-        $cat = json_decode($invokeLocalPhp($pubDir . '/api.php', ['op' => 'catalog'], $uEnv, $sessDir)['body'], true);
-        assertTrue(is_array($cat) && count($cat['packages'] ?? []) === 4, 'catalog endpoint returns 4 packages without loopback');
+        $catRes = $invokeLocalPhp($pubDir . '/api.php', ['op' => 'catalog'], $uEnv, $sessDir);
+        $cat = json_decode($catRes['body'], true);
+        assertTrue($catRes['status'] === 200 && is_array($cat) && count($cat['packages'] ?? []) === 4, 'catalog endpoint returns 4 packages without loopback');
+        $catEtag = '"' . hash('sha256', $catRes['body']) . '"';
+        $cat304 = $invokeLocalPhp($pubDir . '/api.php', ['op' => 'catalog'], $uEnv, $sessDir, ['HTTP_IF_NONE_MATCH' => $catEtag]);
+        assertTrue($cat304['status'] === 304 && $cat304['body'] === '', 'catalog honors HTTP_IF_NONE_MATCH 304 without loopback');
+        $catMismatch = $invokeLocalPhp($pubDir . '/api.php', ['op' => 'catalog'], $uEnv, $sessDir, ['HTTP_IF_NONE_MATCH' => '"mismatch"']);
+        assertTrue($catMismatch['status'] === 200, 'catalog returns 200 on mismatched If-None-Match without loopback');
 
         $sess = json_decode($invokeLocalPhp($pubDir . '/api.php', ['op' => 'session'], $uEnv, $sessDir)['body'], true);
         assertTrue(is_array($sess) && $sess['authenticated'] === false && !empty($sess['csrf']), 'session reports unauthenticated + csrf without loopback');
@@ -629,6 +703,20 @@ PHP
         assertTrue($invokeLocalPhp($pubDir . '/api.php', ['op' => 'orders'], $uEnv, $sessDir)['status'] === 401, 'unauthenticated orders returns 401 without loopback');
         assertTrue($invokeLocalPhp($pubDir . '/api.php', ['op' => 'nip/lookup', 'nip' => '5260250274'], $uEnv, $sessDir)['status'] === 401, 'unauthenticated nip/lookup returns 401 without loopback');
         assertTrue($invokeLocalPhp($pubDir . '/api.php', ['op' => 'orders/proforma/view', 'id' => 'ord_123'], $uEnv, $sessDir)['status'] === 401, 'unauthenticated orders/proforma/view returns 401 without loopback');
+
+        $authProfRes = $invokeLocalPhp(
+            $pubDir . '/api.php',
+            ['op' => 'orders/proforma/view', 'id' => (string)$order['id']],
+            $uEnv,
+            $sessDir,
+            ['HTTP_COOKIE' => 'oqlos_user_sid=' . $authSid]
+        );
+        assertTrue(
+            $authProfRes['status'] === 200
+            && str_contains($authProfRes['body'], '<meta name="robots" content="noindex, nofollow">'),
+            'authenticated orders/proforma/view renders noindex HTML without loopback'
+        );
+
         assertTrue($invokeLocalPhp($pubDir . '/api.php', ['op' => 'orders/export.csv'], $uEnv, $sessDir)['status'] === 401, 'unauthenticated orders/export.csv returns 401 without loopback');
         assertTrue($invokeLocalPhp($pubDir . '/api.php', ['op' => 'orders/summary'], $uEnv, $sessDir)['status'] === 401, 'unauthenticated orders/summary returns 401 without loopback');
 
