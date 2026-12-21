@@ -726,8 +726,31 @@ try {
     }
 
     if ($canBindLoopback) {
-        $port = 18993;
-        $mockRouterPort = 18994;
+        $reserveFreePort = static function (): int {
+            $errNo = 0;
+            $errStr = '';
+            $sock = @stream_socket_server('tcp://127.0.0.1:0', $errNo, $errStr);
+            assertTrue(is_resource($sock), "allocated ephemeral loopback port ({$errStr})");
+            $name = @stream_socket_get_name($sock, false);
+            fclose($sock);
+            $colon = is_string($name) ? strrpos($name, ':') : false;
+            $allocated = $colon !== false ? (int)substr($name, $colon + 1) : 0;
+            assertTrue($allocated > 0, 'parsed allocated ephemeral loopback port');
+            return $allocated;
+        };
+        $port = $reserveFreePort();
+        $mockRouterPort = $reserveFreePort();
+        while ($mockRouterPort === $port) {
+            $mockRouterPort = $reserveFreePort();
+        }
+        $spawnedPids = [];
+        register_shutdown_function(static function () use (&$spawnedPids): void {
+            foreach ($spawnedPids as $spid) {
+                if ($spid > 0) {
+                    @shell_exec("kill {$spid} 2>/dev/null || true");
+                }
+            }
+        });
         $mockRouterScript = $tmpDir . '/mock-router.php';
         $mockRouterSecret = 'loop_router_sec_991';
         file_put_contents($mockRouterScript, <<<'PHP'
@@ -803,7 +826,13 @@ PHP
             escapeshellarg($mockRouterScript)
         );
         $pid = (int)trim((string)shell_exec($cmd));
+        if ($pid > 0) {
+            $spawnedPids[] = $pid;
+        }
         $routerPid = (int)trim((string)shell_exec($routerCmd));
+        if ($routerPid > 0) {
+            $spawnedPids[] = $routerPid;
+        }
         assertTrue($pid > 0 && $routerPid > 0, 'built-in PHP and mock router servers started');
         try {
             $ready = false;
