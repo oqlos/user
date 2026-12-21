@@ -26,11 +26,47 @@ function assertTrue(bool $cond, string $msg): void
     }
 }
 
-$tmpDir = sys_get_temp_dir() . '/oqlos-user-test-' . bin2hex(random_bytes(4));
-if (!mkdir($tmpDir, 0700, true)) {
+$tmpDir = (getenv('TMPDIR') ?: sys_get_temp_dir()) . '/oqlos-user-test-' . bin2hex(random_bytes(4));
+$sessDir = $tmpDir . '/sess';
+if (!mkdir($sessDir, 0700, true)) {
     fwrite(STDERR, "FAIL: cannot create temp dir\n");
     exit(1);
 }
+
+$invokeLocalPhp = static function (string $script, array $query, array $env, string $sessionDir): array {
+    $runner = <<<'PHP'
+parse_str(getenv('TEST_QUERY') ?: '', $_GET);
+$_REQUEST = $_GET;
+$_SERVER['REQUEST_METHOD'] = 'GET';
+$_SERVER['REQUEST_URI'] = '/' . basename((string)getenv('TEST_SCRIPT')) . ((getenv('TEST_QUERY') ?: '') !== '' ? '?' . getenv('TEST_QUERY') : '');
+register_shutdown_function(static function (): void {
+    fwrite(STDERR, "\n__HTTP_CODE__=" . (int)(http_response_code() ?: 200) . "\n");
+});
+require (string)getenv('TEST_SCRIPT');
+PHP;
+    $proc = proc_open(
+        ['php', '-d', 'session.save_path=' . $sessionDir, '-r', $runner],
+        [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+        $pipes,
+        dirname($script),
+        array_merge(getenv(), $env, [
+            'TEST_SCRIPT' => $script,
+            'TEST_QUERY' => http_build_query($query),
+        ])
+    );
+    assertTrue(is_resource($proc), "started php subprocess for {$script}");
+    fclose($pipes[0]);
+    $stdout = (string)stream_get_contents($pipes[1]);
+    $stderr = (string)stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    $exitCode = proc_close($proc);
+    $status = 200;
+    if (preg_match('/__HTTP_CODE__=(\d+)/', $stderr, $m)) {
+        $status = (int)$m[1];
+    }
+    return ['exit' => $exitCode, 'status' => $status, 'body' => $stdout, 'stderr' => $stderr];
+};
 
 try {
     // 1. Config & catalog sync fallback + live versions.json sync
@@ -323,59 +359,93 @@ try {
     $authHtml = UserRenderer::render($cfg, $pkgs, ['sub' => 'pa_1', 'email' => 'u@example.com'], 'csrf123', 'oqlos-hardware-rig');
     assertTrue(str_contains($authHtml, 'id="lookupNipBtn"') && str_contains($authHtml, 'id="nipStatus"'), 'authenticated form renders NIP lookup UI');
 
-    // 5. HTTP smoke tests
-    $port = 18993;
+    // 5. HTTP smoke tests (or seccomp CLI fallback when loopback sockets are blocked)
     $pubDir = dirname(__DIR__) . '/app/public';
     $libDir = dirname(__DIR__) . '/app/lib';
-    $cmd = sprintf(
-        'OQLOS_USER_CONFIG=%s OQLOS_USER_LIB_DIR=%s php -S 127.0.0.1:%d -t %s >/dev/null 2>&1 & echo $!',
-        escapeshellarg($cfgFile),
-        escapeshellarg($libDir),
-        $port,
-        escapeshellarg($pubDir)
-    );
-    $pid = (int)trim((string)shell_exec($cmd));
-    assertTrue($pid > 0, 'built-in PHP server started');
-    try {
-        $ready = false;
-        for ($i = 0; $i < 30; $i++) {
-            usleep(100000);
-            $h = @file_get_contents("http://127.0.0.1:{$port}/api.php?op=healthz");
-            if (is_string($h) && str_contains($h, '"oqlos-user"')) {
-                $ready = true;
-                break;
+    $probeErr = 0;
+    $probeErrStr = '';
+    $probeSock = @stream_socket_server('tcp://127.0.0.1:0', $probeErr, $probeErrStr);
+    $canBindLoopback = is_resource($probeSock);
+    if ($canBindLoopback) {
+        fclose($probeSock);
+    }
+
+    if ($canBindLoopback) {
+        $port = 18993;
+        $cmd = sprintf(
+            'OQLOS_USER_CONFIG=%s OQLOS_USER_LIB_DIR=%s php -S 127.0.0.1:%d -t %s >/dev/null 2>&1 & echo $!',
+            escapeshellarg($cfgFile),
+            escapeshellarg($libDir),
+            $port,
+            escapeshellarg($pubDir)
+        );
+        $pid = (int)trim((string)shell_exec($cmd));
+        assertTrue($pid > 0, 'built-in PHP server started');
+        try {
+            $ready = false;
+            for ($i = 0; $i < 30; $i++) {
+                usleep(100000);
+                $h = @file_get_contents("http://127.0.0.1:{$port}/api.php?op=healthz");
+                if (is_string($h) && str_contains($h, '"oqlos-user"')) {
+                    $ready = true;
+                    break;
+                }
+            }
+            assertTrue($ready, 'healthz responded ok:true');
+
+            $cat = json_decode((string)@file_get_contents("http://127.0.0.1:{$port}/api.php?op=catalog"), true);
+            assertTrue(is_array($cat) && count($cat['packages'] ?? []) === 4, 'catalog endpoint returns 4 packages');
+
+            $sess = json_decode((string)@file_get_contents("http://127.0.0.1:{$port}/api.php?op=session"), true);
+            assertTrue(is_array($sess) && $sess['authenticated'] === false && !empty($sess['csrf']), 'session reports unauthenticated + csrf');
+
+            $ctx = stream_context_create(['http' => ['ignore_errors' => true]]);
+            @file_get_contents("http://127.0.0.1:{$port}/api.php?op=orders", false, $ctx);
+            assertTrue(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated orders returns 401');
+
+            @file_get_contents("http://127.0.0.1:{$port}/api.php?op=nip/lookup&nip=5260250274", false, $ctx);
+            assertTrue(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated nip/lookup returns 401');
+
+            @file_get_contents("http://127.0.0.1:{$port}/api.php?op=orders/proforma/view&id=ord_123", false, $ctx);
+            assertTrue(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated orders/proforma/view returns 401');
+
+            @file_get_contents("http://127.0.0.1:{$port}/", false, $ctx);
+            $userHdrs = strtolower(implode("\n", $http_response_header ?? []));
+            assertTrue(str_contains($userHdrs, 'content-security-policy:'), 'user index emits CSP header');
+            assertTrue(str_contains($userHdrs, 'x-frame-options: deny'), 'user index emits X-Frame-Options: DENY');
+        } finally {
+            if ($pid > 0) {
+                shell_exec("kill {$pid} 2>/dev/null || true");
             }
         }
-        assertTrue($ready, 'healthz responded ok:true');
+    } else {
+        $uEnv = [
+            'OQLOS_USER_CONFIG' => $cfgFile,
+            'OQLOS_USER_LIB_DIR' => $libDir,
+        ];
+        $hzRes = $invokeLocalPhp($pubDir . '/api.php', ['op' => 'healthz'], $uEnv, $sessDir);
+        assertTrue($hzRes['status'] === 200 && str_contains($hzRes['body'], '"oqlos-user"'), 'healthz responded ok:true without loopback');
 
-        $cat = json_decode((string)@file_get_contents("http://127.0.0.1:{$port}/api.php?op=catalog"), true);
-        assertTrue(is_array($cat) && count($cat['packages'] ?? []) === 4, 'catalog endpoint returns 4 packages');
+        $cat = json_decode($invokeLocalPhp($pubDir . '/api.php', ['op' => 'catalog'], $uEnv, $sessDir)['body'], true);
+        assertTrue(is_array($cat) && count($cat['packages'] ?? []) === 4, 'catalog endpoint returns 4 packages without loopback');
 
-        $sess = json_decode((string)@file_get_contents("http://127.0.0.1:{$port}/api.php?op=session"), true);
-        assertTrue(is_array($sess) && $sess['authenticated'] === false && !empty($sess['csrf']), 'session reports unauthenticated + csrf');
+        $sess = json_decode($invokeLocalPhp($pubDir . '/api.php', ['op' => 'session'], $uEnv, $sessDir)['body'], true);
+        assertTrue(is_array($sess) && $sess['authenticated'] === false && !empty($sess['csrf']), 'session reports unauthenticated + csrf without loopback');
 
-        $ctx = stream_context_create(['http' => ['ignore_errors' => true]]);
-        @file_get_contents("http://127.0.0.1:{$port}/api.php?op=orders", false, $ctx);
-        assertTrue(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated orders returns 401');
+        assertTrue($invokeLocalPhp($pubDir . '/api.php', ['op' => 'orders'], $uEnv, $sessDir)['status'] === 401, 'unauthenticated orders returns 401 without loopback');
+        assertTrue($invokeLocalPhp($pubDir . '/api.php', ['op' => 'nip/lookup', 'nip' => '5260250274'], $uEnv, $sessDir)['status'] === 401, 'unauthenticated nip/lookup returns 401 without loopback');
+        assertTrue($invokeLocalPhp($pubDir . '/api.php', ['op' => 'orders/proforma/view', 'id' => 'ord_123'], $uEnv, $sessDir)['status'] === 401, 'unauthenticated orders/proforma/view returns 401 without loopback');
 
-        @file_get_contents("http://127.0.0.1:{$port}/api.php?op=nip/lookup&nip=5260250274", false, $ctx);
-        assertTrue(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated nip/lookup returns 401');
-
-        @file_get_contents("http://127.0.0.1:{$port}/api.php?op=orders/proforma/view&id=ord_123", false, $ctx);
-        assertTrue(str_contains($http_response_header[0] ?? '', '401'), 'unauthenticated orders/proforma/view returns 401');
-
-        @file_get_contents("http://127.0.0.1:{$port}/", false, $ctx);
-        $userHdrs = strtolower(implode("\n", $http_response_header ?? []));
-        assertTrue(str_contains($userHdrs, 'content-security-policy:'), 'user index emits CSP header');
-        assertTrue(str_contains($userHdrs, 'x-frame-options: deny'), 'user index emits X-Frame-Options: DENY');
-    } finally {
-        if ($pid > 0) {
-            shell_exec("kill {$pid} 2>/dev/null || true");
-        }
+        $idxRes = $invokeLocalPhp($pubDir . '/index.php', [], $uEnv, $sessDir);
+        assertTrue($idxRes['status'] === 200 && str_contains($idxRes['body'], 'user.oqlos.com'), 'user index renders portal without loopback');
     }
 
     echo "PASS oqlos-user catalog sync, B2B VAT, proforma, HMAC webhook, entitlement, and HTTP API\n";
 } finally {
+    foreach (glob($sessDir . '/*') ?: [] as $f) {
+        @unlink($f);
+    }
+    @rmdir($sessDir);
     foreach (glob($tmpDir . '/*') ?: [] as $f) {
         @unlink($f);
     }
