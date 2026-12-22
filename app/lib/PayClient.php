@@ -59,6 +59,19 @@ final class PayClient
     }
 
     /**
+     * Pure validation of central router intent identifiers.
+     *
+     * Accepts exactly `rpay_<body>` (central router intents) and rejects direct
+     * `pay_<body>` pay.oqlos.com sessions, delegating the strict format check
+     * to isValidIntentId(). No trimming or normalization is applied and no
+     * state is read or mutated.
+     */
+    public static function isRouterIntentId(string $intentId): bool
+    {
+        return str_starts_with($intentId, 'rpay_') && self::isValidIntentId($intentId);
+    }
+
+    /**
      * Pure validation of an unsigned decimal unix timestamp string against an
      * injected reference time, without reading the system clock.
      *

@@ -161,6 +161,30 @@ try {
         && $intentIdProbe === 'pay_9f8e7d6c5b4a',
         'isValidIntentId is pure: repeated calls are deterministic and the input value is never mutated'
     );
+    // 0b-1. Pure PayClient::isRouterIntentId accepts only strict central router rpay_ identifiers via isValidIntentId
+    assertTrue(PayClient::isRouterIntentId('rpay_0123456789abcdef') === true, 'isRouterIntentId accepts rpay_ identifiers with lowercase alphanumeric bodies');
+    assertTrue(PayClient::isRouterIntentId('rpay_a1b2c3d4') === true, 'isRouterIntentId accepts the minimal 8-character body');
+    assertTrue(PayClient::isRouterIntentId('rpay_' . str_repeat('a1', 32)) === true, 'isRouterIntentId accepts the maximal 64-character body');
+    assertTrue(PayClient::isRouterIntentId('rpay_' . str_repeat('a1', 33)) === false, 'isRouterIntentId rejects bodies longer than 64 characters');
+    assertTrue(PayClient::isRouterIntentId('rpay_1234567') === false, 'isRouterIntentId rejects bodies shorter than 8 characters');
+    assertTrue(PayClient::isRouterIntentId('rpay_') === false, 'isRouterIntentId rejects a bare prefix without a body');
+    assertTrue(PayClient::isRouterIntentId('pay_0123456789abcdef') === false, 'isRouterIntentId rejects direct pay.oqlos.com session identifiers despite their valid format');
+    assertTrue(PayClient::isRouterIntentId('') === false, 'isRouterIntentId rejects the empty string');
+    assertTrue(PayClient::isRouterIntentId('RPAY_0123456789abcdef') === false, 'isRouterIntentId rejects an uppercase prefix');
+    assertTrue(PayClient::isRouterIntentId('rpay_ABCDEF12345678') === false, 'isRouterIntentId rejects uppercase body characters');
+    assertTrue(PayClient::isRouterIntentId('rpay_abc-def12345') === false, 'isRouterIntentId rejects punctuation inside the body');
+    assertTrue(PayClient::isRouterIntentId(' rpay_0123456789abcdef') === false, 'isRouterIntentId rejects leading whitespace without trimming');
+    assertTrue(PayClient::isRouterIntentId('rpay_0123456789abcdef ') === false, 'isRouterIntentId rejects trailing whitespace without trimming');
+    assertTrue(PayClient::isRouterIntentId('rpay_0123456789abcdef' . "\n") === false, 'isRouterIntentId rejects a trailing newline via the strict end anchor');
+    assertTrue(PayClient::isRouterIntentId('xpay_0123456789abcdef') === false, 'isRouterIntentId rejects unknown prefixes');
+    assertTrue(PayClient::isRouterIntentId('rpay') === false, 'isRouterIntentId rejects the prefix without the underscore separator');
+    $routerIntentProbe = 'rpay_9f8e7d6c5b4a';
+    assertTrue(
+        PayClient::isRouterIntentId($routerIntentProbe) === true
+            && PayClient::isRouterIntentId($routerIntentProbe) === true
+            && $routerIntentProbe === 'rpay_9f8e7d6c5b4a',
+        'isRouterIntentId is pure: repeated calls are deterministic and the input value is never mutated'
+    );
     // 0b-2. Pure PayClient::isValidWebhookTimestamp validates unsigned decimal unix timestamps within +/- toleranceSec of an injected $now
     assertTrue(PayClient::isValidWebhookTimestamp('1700000000', 1700000000) === true, 'isValidWebhookTimestamp accepts a timestamp exactly equal to $now');
     assertTrue(PayClient::isValidWebhookTimestamp('1700000300', 1700000000) === true, 'isValidWebhookTimestamp accepts a timestamp at the +300s default tolerance boundary');
