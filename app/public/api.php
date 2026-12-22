@@ -285,6 +285,8 @@ try {
         header('X-Robots-Tag: noindex, nofollow');
         header('Cache-Control: no-store', true);
         header('X-Frame-Options: DENY');
+        header('X-Content-Type-Options: nosniff');
+        header('Referrer-Policy: no-referrer');
         header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'");
         echo UserRenderer::renderProforma($ord);
         exit;
