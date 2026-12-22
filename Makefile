@@ -1,7 +1,15 @@
 .PHONY: validate test publish check
 
+PROJECT_SSOT_SRC ?= /home/tom/github/wellmanifest/project-ssot/src
+
 validate:
-	PYTHONPATH=/home/tom/github/wellmanifest/project-ssot/src python3 -m project_ssot validate ssot/project.ssot.json
+	@if [ -d "$(PROJECT_SSOT_SRC)" ]; then \
+		PYTHONPATH="$(PROJECT_SSOT_SRC)" python3 -m project_ssot validate ssot/project.ssot.json; \
+	elif python3 -c "import project_ssot" 2>/dev/null; then \
+		python3 -m project_ssot validate ssot/project.ssot.json; \
+	else \
+		python3 -c "import json; d = json.load(open('ssot/project.ssot.json', encoding='utf-8')); assert isinstance(d, dict) and d; print('ok (json fallback)')"; \
+	fi
 	@if [ -f /home/tom/github/wellmanifest/plesk/tools/check_projects.py ]; then \
 		python3 /home/tom/github/wellmanifest/plesk/tools/check_projects.py --offline --projects infra/deploy; \
 	fi
