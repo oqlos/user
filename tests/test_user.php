@@ -193,6 +193,49 @@ try {
     foreach (['PLN', 'eur', ' usd ', 'EUR', 'USD'] as $okCurr) {
         assertTrue(UserCatalog::isValidCurrency($okCurr) === true, 'UserCatalog::isValidCurrency accepts ' . json_encode($okCurr));
     }
+    // 0-hasenabled. Pure UserCatalog::hasEnabledPackages reports countEnabledPackages($cfg) > 0 and never mutates $cfg
+    assertTrue(UserCatalog::hasEnabledPackages([]) === true, 'hasEnabledPackages is true for the default catalog whose packages are all enabled');
+    $hasEnabledDefaultCfg = [];
+    assertTrue(
+        UserCatalog::hasEnabledPackages($hasEnabledDefaultCfg) === (UserCatalog::countEnabledPackages($hasEnabledDefaultCfg) > 0),
+        'hasEnabledPackages mirrors countEnabledPackages > 0 for the default catalog'
+    );
+    $hasEnabledAllOffPath = $tmpDir . '/versions-all-disabled.json';
+    file_put_contents($hasEnabledAllOffPath, json_encode([
+        'versions' => [
+            [
+                'profile' => [
+                    'packages' => [
+                        ['id' => 'pkg-off-a', 'name' => 'Off A', 'price' => '1 000 PLN', 'enabled' => false],
+                        ['id' => 'pkg-off-b', 'name' => 'Off B', 'price' => 'Indywidualnie', 'enabled' => false],
+                    ],
+                ],
+            ],
+        ],
+    ]));
+    $hasEnabledCfgOff = ['dsl_versions_file' => $hasEnabledAllOffPath];
+    assertTrue(UserCatalog::countEnabledPackages($hasEnabledCfgOff) === 0, 'countEnabledPackages drops a catalog whose packages are all disabled');
+    assertTrue(UserCatalog::hasEnabledPackages($hasEnabledCfgOff) === false, 'hasEnabledPackages is false when no catalog package is enabled');
+    $hasEnabledMixedPath = $tmpDir . '/versions-mixed.json';
+    file_put_contents($hasEnabledMixedPath, json_encode([
+        'versions' => [
+            [
+                'profile' => [
+                    'packages' => [
+                        ['id' => 'pkg-off-c', 'name' => 'Off C', 'price' => '1 000 PLN', 'enabled' => false],
+                        ['id' => 'pkg-on-a', 'name' => 'On A', 'price' => '2 000 PLN', 'enabled' => true],
+                    ],
+                ],
+            ],
+        ],
+    ]));
+    $hasEnabledCfgMixed = ['dsl_versions_file' => $hasEnabledMixedPath];
+    assertTrue(UserCatalog::hasEnabledPackages($hasEnabledCfgMixed) === true, 'hasEnabledPackages is true when at least one catalog package is enabled');
+    $hasEnabledCfgBefore = $hasEnabledCfgMixed;
+    $hasEnabledFirst = UserCatalog::hasEnabledPackages($hasEnabledCfgMixed);
+    $hasEnabledSecond = UserCatalog::hasEnabledPackages($hasEnabledCfgMixed);
+    assertTrue($hasEnabledFirst === true && $hasEnabledSecond === true, 'hasEnabledPackages is deterministic across repeated calls');
+    assertTrue($hasEnabledCfgMixed === $hasEnabledCfgBefore, 'hasEnabledPackages does not mutate the config array');
     foreach (['', '   ', 'GBP', 'CHF', 'PL', 'PLN1'] as $badCurr) {
         assertTrue(UserCatalog::isValidCurrency($badCurr) === false, 'UserCatalog::isValidCurrency rejects ' . json_encode($badCurr));
     }

@@ -230,6 +230,17 @@ final class UserCatalog
     }
 
     /**
+     * Pure boolean predicate: true when the catalog exposes at least one enabled
+     * package. Delegates to self::countEnabledPackages($cfg) > 0; never mutates $cfg.
+     *
+     * @param array<string, mixed> $cfg
+     */
+    public static function hasEnabledPackages(array $cfg): bool
+    {
+        return self::countEnabledPackages($cfg) > 0;
+    }
+
+    /**
      * Pure ordered list of enabled package identifiers matching findEnabledPackages().
      *
      * @param array<string, mixed> $cfg
