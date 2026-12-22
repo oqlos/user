@@ -90,6 +90,32 @@ PHP;
 };
 
 try {
+    // 0-requiredkeys. Pure UserConfig::hasRequiredKeys verifies brand, domain, and issuer keys exist as non-empty trimmed strings and never mutates $cfg
+    $requiredKeysValidCfg = ['brand' => 'OqlOS', 'domain' => 'user.oqlos.com', 'issuer' => 'https://personauth.com'];
+    assertTrue(UserConfig::hasRequiredKeys($requiredKeysValidCfg) === true, 'hasRequiredKeys accepts a config whose brand, domain, and issuer are non-empty strings');
+    assertTrue(UserConfig::hasRequiredKeys(['brand' => '  OqlOS  ', 'domain' => "\tuser.oqlos.com\n", 'issuer' => ' https://personauth.com ']) === true, 'hasRequiredKeys accepts values that remain non-empty after trimming');
+    assertTrue(UserConfig::hasRequiredKeys($requiredKeysValidCfg + ['merchant_id' => 'user-oqlos-com']) === true, 'hasRequiredKeys ignores keys beyond brand, domain, and issuer');
+    assertTrue(UserConfig::hasRequiredKeys([]) === false, 'hasRequiredKeys rejects an empty config');
+    foreach (['brand', 'domain', 'issuer'] as $requiredMissingKey) {
+        $requiredMissingCfg = $requiredKeysValidCfg;
+        unset($requiredMissingCfg[$requiredMissingKey]);
+        assertTrue(UserConfig::hasRequiredKeys($requiredMissingCfg) === false, 'hasRequiredKeys rejects a config missing the ' . $requiredMissingKey . ' key');
+    }
+    foreach (['brand' => '', 'domain' => '   ', 'issuer' => "\t\n"] as $requiredBlankKey => $requiredBlankValue) {
+        $requiredBlankCfg = $requiredKeysValidCfg;
+        $requiredBlankCfg[$requiredBlankKey] = $requiredBlankValue;
+        assertTrue(UserConfig::hasRequiredKeys($requiredBlankCfg) === false, 'hasRequiredKeys rejects the blank ' . $requiredBlankKey . ' value ' . json_encode($requiredBlankValue));
+    }
+    foreach (['brand' => 0, 'domain' => null, 'issuer' => ['personauth']] as $requiredBadKey => $requiredBadValue) {
+        $requiredBadCfg = $requiredKeysValidCfg;
+        $requiredBadCfg[$requiredBadKey] = $requiredBadValue;
+        assertTrue(UserConfig::hasRequiredKeys($requiredBadCfg) === false, 'hasRequiredKeys rejects a non-string ' . $requiredBadKey . ' value');
+    }
+    $requiredKeysSnapshot = $requiredKeysValidCfg;
+    $requiredKeysFirst = UserConfig::hasRequiredKeys($requiredKeysValidCfg);
+    $requiredKeysSecond = UserConfig::hasRequiredKeys($requiredKeysValidCfg);
+    assertTrue($requiredKeysFirst === true && $requiredKeysSecond === true && $requiredKeysValidCfg === $requiredKeysSnapshot, 'hasRequiredKeys is pure: repeated calls are deterministic and the input array is never mutated');
+
     // 0-paid. Read-only UserStore::countPaidOrders returns the int count of status='paid' orders without mutating SQLite rows
     $countPaidDbPath = $tmpDir . '/count-paid.sqlite';
     $countPaidStore = new UserStore($countPaidDbPath);

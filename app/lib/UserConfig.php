@@ -12,6 +12,25 @@ final class UserConfig
     public const DEFAULT_CONFIG_FILE = '/var/www/vhosts/oqlos.com/oqlos-user-private/user.config.php';
     public const DEFAULT_DB_FILE = '/var/www/vhosts/oqlos.com/oqlos-user-private/orders.sqlite';
 
+    /**
+     * Pure check that the required brand, domain, and issuer keys exist in
+     * $cfg as non-empty trimmed strings. No I/O, no mutation, no side effects.
+     */
+    public static function hasRequiredKeys(array $cfg): bool
+    {
+        foreach (['brand', 'domain', 'issuer'] as $key) {
+            if (!array_key_exists($key, $cfg)) {
+                return false;
+            }
+            $value = $cfg[$key];
+            if (!is_string($value) || trim($value) === '') {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     public static function load(): array
     {
         $envCfg = getenv('OQLOS_USER_CONFIG');
