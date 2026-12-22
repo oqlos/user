@@ -76,6 +76,17 @@ final class UserAuth
     }
 
     /**
+     * Pure format validator for CSRF tokens: accepts only 32-128 hexadecimal
+     * characters ([0-9a-fA-F]) with no surrounding whitespace. Never starts
+     * or touches the session, making it safe to call before headers are sent
+     * or in CLI/test contexts.
+     */
+    public static function isValidCsrfFormat(string $token): bool
+    {
+        return preg_match('/^[0-9a-fA-F]{32,128}$/D', $token) === 1;
+    }
+
+    /**
      * Strict allow-list sanitizer for subscription plan identifiers.
      * Returns the trimmed id, or '' when input contains characters outside
      * the lowercase slug alphabet (blocks traversal and markup injection).

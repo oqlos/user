@@ -163,6 +163,29 @@ try {
             && $verifierProbe === 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk-probe',
         'buildPkceChallenge is pure: repeated calls are deterministic and the input value is never mutated'
     );
+    // 0e. Pure UserAuth::isValidCsrfFormat accepts only 32-128 hexadecimal characters without starting a session
+    $csrfSessionStatus = session_status();
+    assertTrue($csrfSessionStatus === PHP_SESSION_NONE, 'no PHP session is active before exercising the pure isValidCsrfFormat validator');
+    assertTrue(UserAuth::isValidCsrfFormat(str_repeat('0', 32)) === true, 'isValidCsrfFormat accepts the minimal 32-character hexadecimal token');
+    assertTrue(UserAuth::isValidCsrfFormat(str_repeat('f', 128)) === true, 'isValidCsrfFormat accepts the maximal 128-character hexadecimal token');
+    assertTrue(UserAuth::isValidCsrfFormat(bin2hex(random_bytes(24))) === true, 'isValidCsrfFormat accepts a canonical 48-character bin2hex(random_bytes(24)) CSRF token');
+    assertTrue(UserAuth::isValidCsrfFormat('0123456789abcdef0123456789ABCDEF') === true, 'isValidCsrfFormat accepts mixed-case hexadecimal digits');
+    assertTrue(UserAuth::isValidCsrfFormat('') === false, 'isValidCsrfFormat rejects the empty string');
+    assertTrue(UserAuth::isValidCsrfFormat(str_repeat('0', 31)) === false, 'isValidCsrfFormat rejects 31-character tokens below the minimum length');
+    assertTrue(UserAuth::isValidCsrfFormat(str_repeat('0', 129)) === false, 'isValidCsrfFormat rejects 129-character tokens above the maximum length');
+    assertTrue(UserAuth::isValidCsrfFormat('0123456789abcdef0123456789abcdeg') === false, 'isValidCsrfFormat rejects non-hexadecimal characters such as g');
+    assertTrue(UserAuth::isValidCsrfFormat('0123456789abcdef0123456789abcde-') === false, 'isValidCsrfFormat rejects base64url punctuation inside the token');
+    assertTrue(UserAuth::isValidCsrfFormat(' 0123456789abcdef0123456789abcdef') === false, 'isValidCsrfFormat rejects leading whitespace without trimming');
+    assertTrue(UserAuth::isValidCsrfFormat('0123456789abcdef0123456789abcdef ') === false, 'isValidCsrfFormat rejects trailing whitespace without trimming');
+    assertTrue(UserAuth::isValidCsrfFormat('0123456789abcdef0123456789abcdef' . "\n") === false, 'isValidCsrfFormat rejects a trailing newline via the strict D end anchor');
+    $csrfFormatProbe = 'deadbeef' . str_repeat('0', 24);
+    assertTrue(
+        UserAuth::isValidCsrfFormat($csrfFormatProbe) === true
+            && UserAuth::isValidCsrfFormat($csrfFormatProbe) === true
+            && $csrfFormatProbe === 'deadbeef' . str_repeat('0', 24),
+        'isValidCsrfFormat is pure: repeated calls are deterministic and the input value is never mutated'
+    );
+    assertTrue(session_status() === PHP_SESSION_NONE, 'isValidCsrfFormat never calls session_start(): the session remains inactive (PHP_SESSION_NONE)');
     // 1. Config & catalog sync fallback + live versions.json sync
     $versionsFile = $tmpDir . '/versions.json';
     $customProfile = [
