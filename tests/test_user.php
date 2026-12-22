@@ -234,6 +234,17 @@ try {
         && !in_array('oqlos-legacy-disabled', array_column($enabledFiltered, 'id'), true),
         'findEnabledPackages drops packages marked enabled === false'
     );
+    assertTrue(
+        UserCatalog::enabledPackageIds($cfg) === ['oqlos-lab-start', 'oqlos-hardware-rig', 'oqlos-dsllm-studio', 'oqlos-enterprise-gxp'],
+        'enabledPackageIds returns exact ordered enabled package IDs'
+    );
+    assertTrue(
+        UserCatalog::enabledPackageIds($cfgDisabled) === ['oqlos-lab-start'],
+        'enabledPackageIds excludes disabled packages'
+    );
+    $cfgSnap = $cfgDisabled;
+    UserCatalog::enabledPackageIds($cfgDisabled);
+    assertTrue($cfgDisabled === $cfgSnap, 'enabledPackageIds never mutates config');
     // 1a-bis. isKnownPackage: pure existence check delegating to findPackage()
     assertTrue(UserCatalog::isKnownPackage($cfg, 'oqlos-hardware-rig') === true, 'isKnownPackage returns true for a package id present in the catalog');
     assertTrue(UserCatalog::isKnownPackage($cfg, 'oqlos-unknown-plan') === false, 'isKnownPackage returns false for an id missing from the catalog');

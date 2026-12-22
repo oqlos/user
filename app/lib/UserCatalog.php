@@ -212,6 +212,23 @@ final class UserCatalog
     }
 
     /**
+     * Pure ordered list of enabled package identifiers matching findEnabledPackages().
+     *
+     * @param array<string, mixed> $cfg
+     * @return array<int, string>
+     */
+    public static function enabledPackageIds(array $cfg): array
+    {
+        $ids = [];
+        foreach (self::findEnabledPackages($cfg) as $pkg) {
+            if (is_array($pkg) && isset($pkg['id']) && is_string($pkg['id']) && $pkg['id'] !== '') {
+                $ids[] = $pkg['id'];
+            }
+        }
+        return $ids;
+    }
+
+    /**
      * B2B catalog validation summary: total/priced/quote-only package counts
      * plus min/max net prices in minor units (null when nothing is priced).
      *
