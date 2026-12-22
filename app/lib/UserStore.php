@@ -199,6 +199,18 @@ SQL);
         return is_array($row) ? $row : null;
     }
 
+    /**
+     * Read-only listing of newest persisted orders across all customers (bounded 1..200).
+     */
+    public function listRecentOrders(int $limit = 50): array
+    {
+        $bound = max(1, min(200, $limit));
+        $stmt = $this->pdo->prepare('SELECT * FROM orders ORDER BY created_at DESC, rowid DESC LIMIT :lim');
+        $stmt->bindValue(':lim', $bound, PDO::PARAM_INT);
+        $stmt->execute();
+        return $stmt->fetchAll() ?: [];
+    }
+
     public function summarizeByCustomer(string $sub): array
     {
         $orders = $this->listByCustomer($sub);

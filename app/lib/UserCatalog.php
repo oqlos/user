@@ -102,6 +102,14 @@ final class UserCatalog
         return ($minor < 0 ? '-' : '') . $grouped . ',' . sprintf('%02d', $grosz) . ' PLN';
     }
 
+    /**
+     * Pure supported currency predicate: accepts PLN, EUR, USD case-insensitively after trim.
+     */
+    public static function isValidCurrency(string $currency): bool
+    {
+        return in_array(strtoupper(trim($currency)), ['PLN', 'EUR', 'USD'], true);
+    }
+
     public static function packages(array $cfg): array
     {
         $rawPackages = null;

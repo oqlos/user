@@ -72,6 +72,14 @@ final class PayClient
     }
 
     /**
+     * Pure validation of direct pay.oqlos.com session identifiers (`pay_...`).
+     */
+    public static function isDirectSessionId(string $sessionId): bool
+    {
+        return str_starts_with($sessionId, 'pay_') && self::isValidIntentId($sessionId);
+    }
+
+    /**
      * Pure validation of an unsigned decimal unix timestamp string against an
      * injected reference time, without reading the system clock.
      *

@@ -148,6 +148,22 @@ try {
             && $orderIdProbe === 'ord_9f8e7d6c5b4a3921',
         'isValidOrderId is pure: repeated calls are deterministic and the input value is never mutated, with no database access'
     );
+    foreach (['PLN', 'eur', ' usd ', 'EUR', 'USD'] as $okCurr) {
+        assertTrue(UserCatalog::isValidCurrency($okCurr) === true, 'UserCatalog::isValidCurrency accepts ' . json_encode($okCurr));
+    }
+    foreach (['', '   ', 'GBP', 'CHF', 'PL', 'PLN1'] as $badCurr) {
+        assertTrue(UserCatalog::isValidCurrency($badCurr) === false, 'UserCatalog::isValidCurrency rejects ' . json_encode($badCurr));
+    }
+    assertTrue(
+        PayClient::isDirectSessionId('pay_12345678') === true
+        && PayClient::isDirectSessionId('pay_9f8e7d6c5b4a') === true
+        && PayClient::isDirectSessionId('rpay_12345678') === false
+        && PayClient::isDirectSessionId('') === false
+        && PayClient::isDirectSessionId('pay_short') === false
+        && PayClient::isDirectSessionId('PAY_12345678') === false
+        && PayClient::isDirectSessionId(' pay_12345678') === false,
+        'PayClient::isDirectSessionId accepts pay_ sessions and rejects rpay_ or invalid ids'
+    );
     // 0-auth. Pure UserAuth::isSessionExpired mirrors the actor() expiry rule (int)($user['exp'] ?? 0) < $now without touching the session
     assertTrue(UserAuth::isSessionExpired(['exp' => 99], 100) === true, 'isSessionExpired reports expiry when exp is strictly before now');
     assertTrue(UserAuth::isSessionExpired(['exp' => 100], 100) === false, 'isSessionExpired keeps the session valid at the exact exp boundary second');
@@ -776,6 +792,16 @@ PHP;
         is_array($latestOrderA) && ($latestOrderA['id'] ?? '') === $secondOrderA['id']
         && $countsStore->countAllOrders() === 3,
         'findLatestByCustomer returns newest order for customer_sub without mutating rows'
+    );
+    $recent1 = $countsStore->listRecentOrders(1);
+    $recent0 = $countsStore->listRecentOrders(0);
+    $recent50 = $countsStore->listRecentOrders(50);
+    assertTrue(
+        count($recent1) === 1 && ($recent1[0]['id'] ?? '') === $secondOrderA['id']
+        && count($recent0) === 1 && ($recent0[0]['id'] ?? '') === $secondOrderA['id']
+        && count($recent50) === 3 && ($recent50[0]['id'] ?? '') === $secondOrderA['id']
+        && $countsStore->countAllOrders() === 3,
+        'listRecentOrders returns newest orders bounded cleanly without mutating rows'
     );
 
     $isolated = false;
