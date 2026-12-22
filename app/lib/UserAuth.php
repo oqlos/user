@@ -87,6 +87,18 @@ final class UserAuth
     }
 
     /**
+     * Pure format validator for OAuth state tokens: accepts exactly 43
+     * unpadded base64url characters ([A-Za-z0-9_-]), matching the
+     * b64url(random_bytes(32)) tokens minted by beginLogin(). Never starts
+     * or touches the session, making it safe to call before headers are sent
+     * or in CLI/test contexts.
+     */
+    public static function isValidStateToken(string $state): bool
+    {
+        return preg_match('/^[A-Za-z0-9_-]{43}$/D', $state) === 1;
+    }
+
+    /**
      * Strict allow-list sanitizer for subscription plan identifiers.
      * Returns the trimmed id, or '' when input contains characters outside
      * the lowercase slug alphabet (blocks traversal and markup injection).
@@ -247,7 +259,7 @@ final class UserAuth
             throw new RuntimeException('Sesja logowania wygasła. Spróbuj ponownie.', 403);
         }
         $state = (string)($query['state'] ?? '');
-        if ($state === '' || !hash_equals((string)$flow['state'], $state)) {
+        if (!self::isValidStateToken($state) || !hash_equals((string)$flow['state'], $state)) {
             throw new RuntimeException('Nieprawidłowy parametr state.', 403);
         }
         if (!empty($query['error'])) {

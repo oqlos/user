@@ -185,6 +185,61 @@ try {
             && $routerIntentProbe === 'rpay_9f8e7d6c5b4a',
         'isRouterIntentId is pure: repeated calls are deterministic and the input value is never mutated'
     );
+    // 0b-1b. Pure UserAuth::isValidStateToken validates exactly 43 unpadded base64url characters (the b64url(random_bytes(32)) state format)
+    assertTrue(UserAuth::isValidStateToken('') === false, 'isValidStateToken rejects the empty string');
+    assertTrue(UserAuth::isValidStateToken(str_repeat('a', 43)) === true, 'isValidStateToken accepts exactly 43 lowercase base64url characters');
+    assertTrue(UserAuth::isValidStateToken(str_repeat('A', 43)) === true, 'isValidStateToken accepts exactly 43 uppercase base64url characters');
+    assertTrue(UserAuth::isValidStateToken('0123456789-abcdefghijklmnopqrstuvwxyz_ABCDE') === true, 'isValidStateToken accepts digits, hyphen, and underscore across exactly 43 characters');
+    assertTrue(UserAuth::isValidStateToken(UserAuth::buildPkceChallenge('state-format-probe')) === true, 'isValidStateToken accepts real b64url(sha256) output, matching the 43-character unpadded generator format');
+    assertTrue(UserAuth::isValidStateToken('aaaa') === false, 'isValidStateToken rejects short non-empty strings');
+    assertTrue(UserAuth::isValidStateToken(str_repeat('a', 42)) === false, 'isValidStateToken rejects 42-character strings');
+    assertTrue(UserAuth::isValidStateToken(str_repeat('a', 44)) === false, 'isValidStateToken rejects 44-character strings');
+    assertTrue(UserAuth::isValidStateToken(str_repeat('a', 43) . '=') === false, 'isValidStateToken rejects base64 padding characters');
+    assertTrue(UserAuth::isValidStateToken('+' . str_repeat('a', 42)) === false, 'isValidStateToken rejects the standard base64 + character');
+    assertTrue(UserAuth::isValidStateToken('/' . str_repeat('a', 42)) === false, 'isValidStateToken rejects the standard base64 / character');
+    assertTrue(UserAuth::isValidStateToken(' ' . str_repeat('a', 43)) === false, 'isValidStateToken rejects leading whitespace');
+    assertTrue(UserAuth::isValidStateToken(str_repeat('a', 43) . ' ') === false, 'isValidStateToken rejects trailing whitespace');
+    assertTrue(UserAuth::isValidStateToken(str_repeat('a', 43) . "\n") === false, 'isValidStateToken rejects a trailing newline via the strict end anchor');
+    $stateFormatProbe = str_repeat('a', 43);
+    assertTrue(
+        UserAuth::isValidStateToken($stateFormatProbe) === true
+            && UserAuth::isValidStateToken($stateFormatProbe) === true
+            && $stateFormatProbe === str_repeat('a', 43),
+        'isValidStateToken is pure: repeated calls are deterministic and the input value is never mutated'
+    );
+    // 0b-1b-1. UserAuth::handleCallback fast-fails malformed state via isValidStateToken before hash_equals() and before any PersonAuth network I/O
+    $stateCallbackRunner = $tmpDir . '/state-callback.php';
+    $stateCallbackRunnerCode = <<<'PHP'
+<?php
+require getenv('TEST_USERAUTH_LIB');
+\Oqlos\User\UserAuth::startSession();
+$_SESSION['oauth_flow'] = [
+    'state' => (string)($_GET['flow'] ?? str_repeat('a', 43)),
+    'verifier' => str_repeat('b', 43),
+    'plan' => '',
+    'exp' => time() + 300,
+];
+try {
+    \Oqlos\User\UserAuth::handleCallback([
+        'personauth_issuer' => 'https://personauth.example.invalid',
+        'personauth_client_id' => 'user-oqlos-com',
+        'personauth_redirect_uri' => 'https://user.oqlos.com/auth-callback',
+    ], ['code' => 'abc', 'state' => (string)($_GET['state'] ?? '')]);
+    echo 'NO_EXCEPTION';
+} catch (RuntimeException $e) {
+    echo 'EXC_CODE=' . $e->getCode() . ' EXC_MSG=' . $e->getMessage();
+}
+PHP;
+    assertTrue(file_put_contents($stateCallbackRunner, $stateCallbackRunnerCode) !== false, 'wrote the handleCallback state-guard runner script');
+    $stateGuardEnv = ['TEST_USERAUTH_LIB' => dirname(__DIR__) . '/app/lib/UserAuth.php'];
+    $stateMalformedRes = $invokeLocalPhp($stateCallbackRunner, ['state' => 'short'], $stateGuardEnv, $sessDir);
+    assertTrue(str_contains($stateMalformedRes['body'], 'EXC_CODE=403') && str_contains($stateMalformedRes['body'], 'Nieprawidłowy parametr state.'), 'handleCallback rejects a malformed state with 403 before any PersonAuth network call');
+    $stateEmptyRes = $invokeLocalPhp($stateCallbackRunner, [], $stateGuardEnv, $sessDir);
+    assertTrue(str_contains($stateEmptyRes['body'], 'EXC_CODE=403') && str_contains($stateEmptyRes['body'], 'Nieprawidłowy parametr state.'), 'handleCallback still rejects an empty state with 403');
+    $stateMismatchRes = $invokeLocalPhp($stateCallbackRunner, ['state' => str_repeat('c', 43)], $stateGuardEnv, $sessDir);
+    assertTrue(str_contains($stateMismatchRes['body'], 'EXC_CODE=403') && str_contains($stateMismatchRes['body'], 'Nieprawidłowy parametr state.'), 'handleCallback still rejects a well-formed but mismatched state via hash_equals with 403');
+    $stateOrderingRes = $invokeLocalPhp($stateCallbackRunner, ['state' => 'short', 'flow' => ''], $stateGuardEnv, $sessDir);
+    assertTrue($stateOrderingRes['exit'] === 0 && str_contains($stateOrderingRes['body'], 'EXC_CODE=403'), 'isValidStateToken guard runs before hash_equals, so a malformed state cannot trigger a ValueError on a malformed stored flow state');
     // 0b-2. Pure PayClient::isValidWebhookTimestamp validates unsigned decimal unix timestamps within +/- toleranceSec of an injected $now
     assertTrue(PayClient::isValidWebhookTimestamp('1700000000', 1700000000) === true, 'isValidWebhookTimestamp accepts a timestamp exactly equal to $now');
     assertTrue(PayClient::isValidWebhookTimestamp('1700000300', 1700000000) === true, 'isValidWebhookTimestamp accepts a timestamp at the +300s default tolerance boundary');
