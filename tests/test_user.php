@@ -127,6 +127,33 @@ try {
         && $intentIdProbe === 'pay_9f8e7d6c5b4a',
         'isValidIntentId is pure: repeated calls are deterministic and the input value is never mutated'
     );
+    // 0b-2. Pure PayClient::isValidWebhookTimestamp validates unsigned decimal unix timestamps within +/- toleranceSec of an injected $now
+    assertTrue(PayClient::isValidWebhookTimestamp('1700000000', 1700000000) === true, 'isValidWebhookTimestamp accepts a timestamp exactly equal to $now');
+    assertTrue(PayClient::isValidWebhookTimestamp('1700000300', 1700000000) === true, 'isValidWebhookTimestamp accepts a timestamp at the +300s default tolerance boundary');
+    assertTrue(PayClient::isValidWebhookTimestamp('1699999700', 1700000000) === true, 'isValidWebhookTimestamp accepts a timestamp at the -300s default tolerance boundary');
+    assertTrue(PayClient::isValidWebhookTimestamp('1700000301', 1700000000) === false, 'isValidWebhookTimestamp rejects a timestamp one second past the +300s default tolerance');
+    assertTrue(PayClient::isValidWebhookTimestamp('1699999699', 1700000000) === false, 'isValidWebhookTimestamp rejects a timestamp one second past the -300s default tolerance');
+    assertTrue(PayClient::isValidWebhookTimestamp('1700000030', 1700000000, 30) === true, 'isValidWebhookTimestamp accepts a 30s skew at an explicit 30s tolerance boundary');
+    assertTrue(PayClient::isValidWebhookTimestamp('1700000060', 1700000000, 30) === false, 'isValidWebhookTimestamp rejects a 60s skew under an explicit 30s tolerance');
+    assertTrue(PayClient::isValidWebhookTimestamp('1700000000', 1700000000, 0) === true, 'isValidWebhookTimestamp accepts an exact match with a zero tolerance');
+    assertTrue(PayClient::isValidWebhookTimestamp('1700000001', 1700000000, 0) === false, 'isValidWebhookTimestamp rejects a 1s skew with a zero tolerance');
+    assertTrue(PayClient::isValidWebhookTimestamp('0', 0) === true, 'isValidWebhookTimestamp accepts the unix epoch zero against $now = 0');
+    assertTrue(PayClient::isValidWebhookTimestamp('', 1700000000) === false, 'isValidWebhookTimestamp rejects the empty string');
+    assertTrue(PayClient::isValidWebhookTimestamp(' 1700000000', 1700000000) === false, 'isValidWebhookTimestamp rejects leading whitespace without trimming');
+    assertTrue(PayClient::isValidWebhookTimestamp('1700000000 ', 1700000000) === false, 'isValidWebhookTimestamp rejects trailing whitespace without trimming');
+    assertTrue(PayClient::isValidWebhookTimestamp('1700000000' . "\n", 1700000000) === false, 'isValidWebhookTimestamp rejects a trailing newline via the strict end anchor');
+    assertTrue(PayClient::isValidWebhookTimestamp('-300', 0) === false, 'isValidWebhookTimestamp rejects a signed negative decimal timestamp');
+    assertTrue(PayClient::isValidWebhookTimestamp('+300', 300) === false, 'isValidWebhookTimestamp rejects an explicit plus sign');
+    assertTrue(PayClient::isValidWebhookTimestamp('1700000000.0', 1700000000) === false, 'isValidWebhookTimestamp rejects a decimal point');
+    assertTrue(PayClient::isValidWebhookTimestamp('1.7e9', 1700000000) === false, 'isValidWebhookTimestamp rejects scientific notation');
+    assertTrue(PayClient::isValidWebhookTimestamp('0x65', 0) === false, 'isValidWebhookTimestamp rejects hexadecimal notation');
+    $tsProbe = '1700000000';
+    assertTrue(
+        PayClient::isValidWebhookTimestamp($tsProbe, 1700000000) === true
+            && PayClient::isValidWebhookTimestamp($tsProbe, 1700000000) === true
+            && $tsProbe === '1700000000',
+        'isValidWebhookTimestamp is pure: repeated calls are deterministic and the input value is never mutated'
+    );
     // 0c. Pure UserRenderer::escapeHtml escapes HTML special characters (ENT_QUOTES | ENT_SUBSTITUTE, UTF-8)
     assertTrue(UserRenderer::escapeHtml('') === '', 'escapeHtml returns an empty string for empty input');
     assertTrue(UserRenderer::escapeHtml('plain text 123') === 'plain text 123', 'escapeHtml leaves characters without special meaning untouched');

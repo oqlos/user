@@ -58,6 +58,21 @@ final class PayClient
         return preg_match('/^(?:rpay|pay)_[a-z0-9]{8,64}$/D', $intentId) === 1;
     }
 
+    /**
+     * Pure validation of an unsigned decimal unix timestamp string against an
+     * injected reference time, without reading the system clock.
+     *
+     * Accepts only ASCII digits (no sign, whitespace, or separators) and
+     * returns true when the value is within +/- $toleranceSec of $now.
+     */
+    public static function isValidWebhookTimestamp(string $ts, int $now, int $toleranceSec = 300): bool
+    {
+        if (preg_match('/^[0-9]+$/D', $ts) !== 1) {
+            return false;
+        }
+        return abs($now - (int)$ts) <= $toleranceSec;
+    }
+
     public static function normalizeIntentToSession(array $intent): array
     {
         $rawStatus = strtolower(trim((string)($intent['status'] ?? '')));
