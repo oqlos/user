@@ -147,7 +147,9 @@ final class UserAuth
     /**
      * Pure RFC 7636 S256 code challenge for a PKCE verifier:
      * base64url(sha256($verifier)) without padding. Deterministic, side-effect
-     * free, and the verifier string is never mutated.
+     * free, and the verifier string is never mutated. This helper is the single
+     * source of the code_challenge parameter sent by beginLogin(); keep the
+     * hash/base64url expression out of call sites.
      */
     public static function buildPkceChallenge(string $verifier): string
     {

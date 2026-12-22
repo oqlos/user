@@ -190,6 +190,23 @@ try {
             && $verifierProbe === 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk-probe',
         'buildPkceChallenge is pure: repeated calls are deterministic and the input value is never mutated'
     );
+    // 0d-followup. beginLogin delegates code_challenge to buildPkceChallenge, which is equivalent to the inline S256 expression it replaced
+    foreach (['dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk', str_repeat('v', 128), 'a'] as $inlinePkceVerifier) {
+        $inlinePkceChallenge = rtrim(strtr(base64_encode(hash('sha256', $inlinePkceVerifier, true)), '+/', '-_'), '=');
+        assertTrue(
+            UserAuth::buildPkceChallenge($inlinePkceVerifier) === $inlinePkceChallenge,
+            'buildPkceChallenge equals the inline base64url(sha256()) expression it replaced in beginLogin'
+        );
+    }
+    $userAuthSource = (string)file_get_contents(dirname(__DIR__) . '/app/lib/UserAuth.php');
+    assertTrue(
+        str_contains($userAuthSource, "'code_challenge' => self::buildPkceChallenge(\$verifier),"),
+        'beginLogin computes the authorize-request code_challenge via self::buildPkceChallenge($verifier)'
+    );
+    assertTrue(
+        !str_contains($userAuthSource, "'code_challenge' => self::b64url(hash('sha256', \$verifier, true))"),
+        'beginLogin no longer contains an inline base64url(sha256()) code_challenge expression'
+    );
     // 0e. Pure UserAuth::isValidCsrfFormat accepts only 32-128 hexadecimal characters without starting a session
     $csrfSessionStatus = session_status();
     assertTrue($csrfSessionStatus === PHP_SESSION_NONE, 'no PHP session is active before exercising the pure isValidCsrfFormat validator');
