@@ -46,11 +46,24 @@ final class UserAuth
         if (!is_array($user) || empty($user['sub']) || empty($user['email'])) {
             return null;
         }
-        if (((int)($user['exp'] ?? 0)) < time()) {
+        if (self::isSessionExpired($user, time())) {
             unset($_SESSION['user']);
             return null;
         }
         return $user;
+    }
+
+    /**
+     * Pure expiry check for the cached PersonAuth session payload.
+     * Mirrors the historical actor() comparison exactly: expired when
+     * (int)($user['exp'] ?? 0) is strictly less than $now, so a missing or
+     * non-numeric 'exp' counts as expired and the boundary second remains
+     * valid. Never starts or touches the session, making it safe to call
+     * before headers are sent or in CLI/test contexts.
+     */
+    public static function isSessionExpired(array $user, int $now): bool
+    {
+        return ((int)($user['exp'] ?? 0)) < $now;
     }
 
     public static function requireUser(): array

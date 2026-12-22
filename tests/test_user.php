@@ -148,6 +148,25 @@ try {
             && $orderIdProbe === 'ord_9f8e7d6c5b4a3921',
         'isValidOrderId is pure: repeated calls are deterministic and the input value is never mutated, with no database access'
     );
+    // 0-auth. Pure UserAuth::isSessionExpired mirrors the actor() expiry rule (int)($user['exp'] ?? 0) < $now without touching the session
+    assertTrue(UserAuth::isSessionExpired(['exp' => 99], 100) === true, 'isSessionExpired reports expiry when exp is strictly before now');
+    assertTrue(UserAuth::isSessionExpired(['exp' => 100], 100) === false, 'isSessionExpired keeps the session valid at the exact exp boundary second');
+    assertTrue(UserAuth::isSessionExpired(['exp' => 101], 100) === false, 'isSessionExpired keeps the session valid while exp is after now');
+    assertTrue(UserAuth::isSessionExpired([], 100) === true, 'isSessionExpired treats a missing exp key as expired like actor() did');
+    assertTrue(UserAuth::isSessionExpired(['sub' => 'auth0|no-exp', 'email' => 'no-exp@example.com'], 100) === true, 'isSessionExpired flags actor-shaped payloads without exp as expired');
+    assertTrue(UserAuth::isSessionExpired(['exp' => '0'], 100) === true, 'isSessionExpired casts string exp values exactly like the original comparison');
+    assertTrue(UserAuth::isSessionExpired(['exp' => '150'], 100) === false, 'isSessionExpired accepts numeric string exp values in the future');
+    assertTrue(UserAuth::isSessionExpired(['exp' => 150.9], 100) === false, 'isSessionExpired casts float exp values to int before comparing');
+    assertTrue(UserAuth::isSessionExpired(['exp' => null], 100) === true, 'isSessionExpired treats a null exp as expired via the ?? 0 fallback');
+    assertTrue(UserAuth::isSessionExpired(['exp' => -1], 0) === true, 'isSessionExpired handles negative timestamps consistently');
+    $expiryProbe = ['sub' => 'auth0|expiry-probe', 'email' => 'expiry@example.com', 'exp' => 123456];
+    assertTrue(
+        UserAuth::isSessionExpired($expiryProbe, 123455) === false
+            && UserAuth::isSessionExpired($expiryProbe, 123456) === false
+            && UserAuth::isSessionExpired($expiryProbe, 123457) === true
+            && $expiryProbe === ['sub' => 'auth0|expiry-probe', 'email' => 'expiry@example.com', 'exp' => 123456],
+        'isSessionExpired is pure: deterministic across the boundary and the input array is never mutated'
+    );
     // 0. Pure NipLookup::maskVatId masks middle characters keeping country prefix and last 2 chars
     assertTrue(NipLookup::maskVatId('') === '', 'maskVatId returns empty string for empty input');
     assertTrue(NipLookup::maskVatId('   ..--  ') === '', 'maskVatId returns empty string for whitespace/separator-only input');
