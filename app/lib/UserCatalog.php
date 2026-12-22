@@ -103,11 +103,22 @@ final class UserCatalog
     }
 
     /**
+     * Pure list of canonical uppercase currency codes accepted by isValidCurrency();
+     * a fresh array is returned on every call so callers cannot mutate shared state.
+     *
+     * @return array<int, string>
+     */
+    public static function supportedCurrencies(): array
+    {
+        return ['PLN', 'EUR', 'USD'];
+    }
+
+    /**
      * Pure supported currency predicate: accepts PLN, EUR, USD case-insensitively after trim.
      */
     public static function isValidCurrency(string $currency): bool
     {
-        return in_array(strtoupper(trim($currency)), ['PLN', 'EUR', 'USD'], true);
+        return in_array(strtoupper(trim($currency)), self::supportedCurrencies(), true);
     }
 
     public static function packages(array $cfg): array

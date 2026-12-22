@@ -192,6 +192,21 @@ try {
     assertTrue($countStatusSnapshotBefore === $countStatusSnapshotAfter, 'countStatus does not mutate SQLite rows');
     $countStatusPdo = null;
     $countStatusStore = null;
+    // 0-currencies. Pure UserCatalog::supportedCurrencies returns the canonical uppercase currency codes accepted by isValidCurrency without side effects
+    $supportedCurrencies = UserCatalog::supportedCurrencies();
+    assertTrue(is_array($supportedCurrencies), 'supportedCurrencies returns an array');
+    assertTrue($supportedCurrencies === ['PLN', 'EUR', 'USD'], 'supportedCurrencies returns the canonical PLN, EUR, USD codes in order');
+    foreach ($supportedCurrencies as $supportedCurrency) {
+        assertTrue(is_string($supportedCurrency) && $supportedCurrency !== '', 'supportedCurrencies yields non-empty string codes');
+        assertTrue($supportedCurrency === strtoupper($supportedCurrency), 'supportedCurrencies yields only canonical uppercase codes');
+        assertTrue(UserCatalog::isValidCurrency($supportedCurrency) === true, 'isValidCurrency accepts every code returned by supportedCurrencies');
+    }
+    assertTrue(array_unique($supportedCurrencies) === $supportedCurrencies, 'supportedCurrencies returns no duplicate codes');
+    assertTrue(UserCatalog::isValidCurrency('pln') === true && UserCatalog::isValidCurrency(' Eur ') === true && UserCatalog::isValidCurrency('usd') === true, 'isValidCurrency still accepts the supported codes case-insensitively after trim');
+    assertTrue(UserCatalog::isValidCurrency('GBP') === false && UserCatalog::isValidCurrency('') === false, 'isValidCurrency still rejects codes outside supportedCurrencies');
+    $supportedCurrenciesSnapshot = $supportedCurrencies;
+    $supportedCurrencies[] = 'XXX';
+    assertTrue(UserCatalog::supportedCurrencies() === $supportedCurrenciesSnapshot, 'supportedCurrencies is pure: mutating a returned copy never affects subsequent results');
     // 0-countall. Pure UserCatalog::countAllPackages returns count(self::packages($cfg)) without side effects
     $countAllDefaultCfg = [];
     $countAllDefaultExpected = count(UserCatalog::packages($countAllDefaultCfg));
