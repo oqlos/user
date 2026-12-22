@@ -273,6 +273,14 @@ SQL);
     }
 
     /**
+     * Read-only existence predicate delegating to countCustomerOrders($customerSub) > 0.
+     */
+    public function hasCustomerOrders(string $customerSub): bool
+    {
+        return $this->countCustomerOrders($customerSub) > 0;
+    }
+
+    /**
      * Read-only total row count across all customer orders without mutating SQLite rows.
      */
     public function countAllOrders(): int

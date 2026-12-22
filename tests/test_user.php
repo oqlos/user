@@ -485,6 +485,14 @@ PHP;
         UserCatalog::enabledPackageIds($cfgDisabled) === ['oqlos-lab-start'],
         'enabledPackageIds excludes disabled packages'
     );
+    $cfgSnap = $cfg;
+    assertTrue(
+        UserCatalog::countEnabledPackages($cfg) === count(UserCatalog::findEnabledPackages($cfg))
+        && UserCatalog::countEnabledPackages($cfg) === 4
+        && UserCatalog::countEnabledPackages($cfgDisabled) === 1
+        && $cfg === $cfgSnap,
+        'countEnabledPackages matches enabled package count cleanly without mutating config'
+    );
     $cfgSnap = $cfgDisabled;
     UserCatalog::enabledPackageIds($cfgDisabled);
     assertTrue($cfgDisabled === $cfgSnap, 'enabledPackageIds never mutates config');
@@ -772,6 +780,16 @@ PHP;
         && $countsStore->countCustomerOrders($actorB['sub']) === 1
         && $countsStore->countCustomerOrders('usr_unknown') === 0,
         'countCustomerOrders and countAllOrders count orders accurately'
+    );
+    $emptyHasStore = new UserStore($tmpDir . '/empty-has.sqlite');
+    assertTrue(
+        $countsStore->hasCustomerOrders($actorA['sub']) === true
+        && $countsStore->hasCustomerOrders($actorB['sub']) === true
+        && $countsStore->hasCustomerOrders('usr_unknown') === false
+        && $countsStore->hasCustomerOrders('') === false
+        && $emptyHasStore->hasCustomerOrders($actorA['sub']) === false
+        && $emptyHasStore->countAllOrders() === 0,
+        'hasCustomerOrders detects customer orders without mutating SQLite rows'
     );
     assertTrue(
         $countsStore->findLatestByCustomer('') === null

@@ -220,6 +220,16 @@ final class UserCatalog
     }
 
     /**
+     * Pure count of enabled packages delegating to count(self::findEnabledPackages($cfg)).
+     *
+     * @param array<string, mixed> $cfg
+     */
+    public static function countEnabledPackages(array $cfg): int
+    {
+        return count(self::findEnabledPackages($cfg));
+    }
+
+    /**
      * Pure ordered list of enabled package identifiers matching findEnabledPackages().
      *
      * @param array<string, mixed> $cfg
