@@ -143,6 +143,26 @@ try {
         && $escapeProbe === '<img src=x onerror="alert(1)">',
         'escapeHtml is pure: repeated calls are deterministic and the input value is never mutated'
     );
+    // 0d. Pure UserAuth::buildPkceChallenge implements RFC 7636 S256 base64url(sha256($verifier)) without padding
+    assertTrue(
+        UserAuth::buildPkceChallenge('dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk') === 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
+        'buildPkceChallenge matches the RFC 7636 Appendix B S256 test vector'
+    );
+    assertTrue(
+        UserAuth::buildPkceChallenge('') === '47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU',
+        'buildPkceChallenge of the empty verifier equals base64url(sha256("")) with padding stripped'
+    );
+    $pkceChallenge = UserAuth::buildPkceChallenge('any-verifier-value');
+    assertTrue(
+        preg_match('/^[A-Za-z0-9_-]{43}$/', $pkceChallenge) === 1,
+        'buildPkceChallenge always emits a 43-char base64url string without =, + or / characters'
+    );
+    $verifierProbe = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk-probe';
+    assertTrue(
+        UserAuth::buildPkceChallenge($verifierProbe) === UserAuth::buildPkceChallenge($verifierProbe)
+            && $verifierProbe === 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk-probe',
+        'buildPkceChallenge is pure: repeated calls are deterministic and the input value is never mutated'
+    );
     // 1. Config & catalog sync fallback + live versions.json sync
     $versionsFile = $tmpDir . '/versions.json';
     $customProfile = [

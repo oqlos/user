@@ -133,6 +133,16 @@ final class UserAuth
         return rtrim(strtr(base64_encode($bin), '+/', '-_'), '=');
     }
 
+    /**
+     * Pure RFC 7636 S256 code challenge for a PKCE verifier:
+     * base64url(sha256($verifier)) without padding. Deterministic, side-effect
+     * free, and the verifier string is never mutated.
+     */
+    public static function buildPkceChallenge(string $verifier): string
+    {
+        return self::b64url(hash('sha256', $verifier, true));
+    }
+
     private static function fetchJson(string $url, string $issuer, ?array $form = null, ?string $bearer = null): array
     {
         if (!str_starts_with($url, $issuer . '/') || !extension_loaded('curl')) {
@@ -205,7 +215,7 @@ final class UserAuth
             'response_type' => 'code',
             'scope' => 'openid email',
             'state' => $state,
-            'code_challenge' => self::b64url(hash('sha256', $verifier, true)),
+            'code_challenge' => self::buildPkceChallenge($verifier),
             'code_challenge_method' => 'S256',
         ]);
         header('Cache-Control: no-store');
