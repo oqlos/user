@@ -311,7 +311,7 @@ final class PayClient
             $verifyKey = $secret;
         }
 
-        if ($verifyKey === '' || $ts === '' || !ctype_digit($ts) || abs(time() - (int)$ts) > 300) {
+        if ($verifyKey === '' || !self::isValidWebhookTimestamp($ts, time())) {
             throw new RuntimeException('Nieprawidłowy znacznik czasu webhooka.', 401);
         }
         $expected = self::signPayload($ts, $rawBody, $verifyKey);

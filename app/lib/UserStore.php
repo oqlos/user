@@ -176,6 +176,21 @@ SQL);
         return $stmt->fetchAll() ?: [];
     }
 
+    /**
+     * Read-only lookup returning the newest persisted order for a customer subject, or null if absent.
+     */
+    public function findLatestByCustomer(string $customerSub): ?array
+    {
+        $sub = trim($customerSub);
+        if ($sub === '') {
+            return null;
+        }
+        $stmt = $this->pdo->prepare('SELECT * FROM orders WHERE customer_sub = :sub ORDER BY created_at DESC, rowid DESC LIMIT 1');
+        $stmt->execute([':sub' => $sub]);
+        $row = $stmt->fetch();
+        return is_array($row) ? $row : null;
+    }
+
     public function summarizeByCustomer(string $sub): array
     {
         $orders = $this->listByCustomer($sub);

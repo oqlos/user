@@ -207,6 +207,10 @@ try {
         !str_contains($userAuthSource, "'code_challenge' => self::b64url(hash('sha256', \$verifier, true))"),
         'beginLogin no longer contains an inline base64url(sha256()) code_challenge expression'
     );
+    assertTrue(
+        str_contains($userAuthSource, '!self::isValidCsrfFormat($sent)'),
+        'UserAuth::requireCsrf fast-fails malformed CSRF tokens via self::isValidCsrfFormat($sent)'
+    );
     // 0e. Pure UserAuth::isValidCsrfFormat accepts only 32-128 hexadecimal characters without starting a session
     $csrfSessionStatus = session_status();
     assertTrue($csrfSessionStatus === PHP_SESSION_NONE, 'no PHP session is active before exercising the pure isValidCsrfFormat validator');
@@ -597,6 +601,26 @@ try {
         && $countsStore->countCustomerOrders('usr_unknown') === 0,
         'countCustomerOrders and countAllOrders count orders accurately'
     );
+    assertTrue(
+        $countsStore->findLatestByCustomer('') === null
+        && $countsStore->findLatestByCustomer('   ') === null
+        && $countsStore->findLatestByCustomer('usr_unknown') === null,
+        'findLatestByCustomer returns null for empty, blank, or unknown customer_sub'
+    );
+    $secondOrderA = $countsStore->createOrder($actorA, $rig, [
+        'buyer_name' => 'Counters Gamma Sp. z o.o.',
+        'buyer_nip' => 'PL1234567890',
+        'buyer_country' => 'PL',
+        'buyer_address' => 'ul. Licznikowa 4',
+        'tenant_slug' => 'lab03.alpha.pl',
+        'add_support' => false,
+    ]);
+    $latestOrderA = $countsStore->findLatestByCustomer($actorA['sub']);
+    assertTrue(
+        is_array($latestOrderA) && ($latestOrderA['id'] ?? '') === $secondOrderA['id']
+        && $countsStore->countAllOrders() === 3,
+        'findLatestByCustomer returns newest order for customer_sub without mutating rows'
+    );
 
     $isolated = false;
     try {
@@ -691,6 +715,22 @@ try {
     ], $webhookBody, 'test-merchant-secret');
     $paid = $store->applyPaymentSession((array)$verified['session'], 'test-entitlement-secret');
     assertTrue($paid['status'] === 'paid' && !empty($paid['entitlement_json']), 'webhook transitions order to paid with entitlement');
+    assertTrue(
+        str_contains((string)file_get_contents(dirname(__DIR__) . '/app/lib/PayClient.php'), '!self::isValidWebhookTimestamp($ts, time())'),
+        'PayClient::verifyWebhook delegates replay guard to self::isValidWebhookTimestamp($ts, time())'
+    );
+    foreach ([(string)(time() - 600), 'not-a-ts'] as $badWebhookTs) {
+        $badWebhookThrown = false;
+        try {
+            PayClient::verifyWebhook([
+                'HTTP_X_OQLOS_PAY_TIMESTAMP' => $badWebhookTs,
+                'HTTP_X_OQLOS_PAY_SIGNATURE' => PayClient::signPayload($badWebhookTs, $webhookBody, 'test-merchant-secret'),
+            ], $webhookBody, 'test-merchant-secret');
+        } catch (\RuntimeException $e) {
+            $badWebhookThrown = ($e->getCode() === 401 && $e->getMessage() === 'Nieprawidłowy znacznik czasu webhooka.');
+        }
+        assertTrue($badWebhookThrown, 'verifyWebhook rejects bad webhook timestamp with 401: ' . $badWebhookTs);
+    }
     $ent = json_decode((string)$paid['entitlement_json'], true);
     assertTrue(is_array($ent) && ($ent['schema'] ?? '') === 'oqlos.entitlement/v1' && !empty($ent['hmac_sha256']), 'oqlos.entitlement/v1 schema & HMAC valid');
 
@@ -1221,6 +1261,20 @@ PHP
                 && is_array($badNipJson) && ($badNipJson['ok'] ?? true) === false,
                 'authenticated nip/lookup fast-fails invalid PL NIP with HTTP 422 before router call'
             );
+            $ctxBadCsrf = stream_context_create([
+                'http' => [
+                    'method' => 'POST',
+                    'ignore_errors' => true,
+                    'header' => "Cookie: oqlos_user_sid={$authSid}\r\nX-Oqlos-User: 1\r\nX-CSRF: bad-csrf\r\nContent-Type: application/json\r\n",
+                    'content' => '{}',
+                ],
+            ]);
+            $badCsrfBody = (string)@file_get_contents("http://127.0.0.1:{$port}/api.php?op=orders/create", false, $ctxBadCsrf);
+            assertTrue(
+                str_contains($http_response_header[0] ?? '', '403')
+                && str_contains($badCsrfBody, 'Nieprawidłowy token CSRF.'),
+                'authenticated POST /api.php?op=orders/create rejects malformed CSRF with 403'
+            );
             $profViewBody = (string)@file_get_contents("http://127.0.0.1:{$port}/api.php?op=orders/proforma/view&id=" . rawurlencode((string)$order['id']), false, $ctxAuth);
             $profHdrs = strtolower(implode("\n", $http_response_header ?? []));
             assertTrue(
@@ -1313,6 +1367,22 @@ PHP
         assertTrue(
             $badNipCli['status'] === 422 && is_array($badNipCliJson) && ($badNipCliJson['ok'] ?? true) === false,
             'authenticated nip/lookup fast-fails invalid PL NIP with HTTP 422 without loopback'
+        );
+        $badCsrfCli = $invokeLocalPhp(
+            $pubDir . '/api.php',
+            ['op' => 'orders/create'],
+            $uEnv,
+            $sessDir,
+            [
+                'REQUEST_METHOD' => 'POST',
+                'HTTP_COOKIE' => 'oqlos_user_sid=' . $authSid,
+                'HTTP_X_OQLOS_USER' => '1',
+                'HTTP_X_CSRF' => 'bad-csrf',
+            ]
+        );
+        assertTrue(
+            $badCsrfCli['status'] === 403 && str_contains($badCsrfCli['body'], 'Nieprawidłowy token CSRF.'),
+            'authenticated CLI POST /api.php?op=orders/create rejects malformed CSRF with 403'
         );
         assertTrue($invokeLocalPhp($pubDir . '/api.php', ['op' => 'orders/proforma/view', 'id' => 'ord_123'], $uEnv, $sessDir)['status'] === 401, 'unauthenticated orders/proforma/view returns 401 without loopback');
 
