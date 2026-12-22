@@ -237,6 +237,15 @@ SQL);
         return (int)$stmt->fetchColumn();
     }
 
+    /**
+     * Read-only total row count across all customer orders without mutating SQLite rows.
+     */
+    public function countAllOrders(): int
+    {
+        $stmt = $this->pdo->query('SELECT COUNT(*) FROM orders');
+        return $stmt !== false ? (int)$stmt->fetchColumn() : 0;
+    }
+
     public function issueProforma(string $orderId, string $customerSub): array
     {
         $order = $this->getOrder($orderId);

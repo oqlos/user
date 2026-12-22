@@ -42,6 +42,31 @@ final class NipLookup
     }
 
     /**
+     * Pure EU VAT-ID format validator: accepts a strict EU-27 (plus EL alias for GR)
+     * 2-letter prefix followed by 6..14 alphanumeric characters (delegating PL to
+     * validatePlChecksum()) with no network calls.
+     */
+    public static function isValidEuVatFormat(string $vatId): bool
+    {
+        $clean = strtoupper((string)preg_replace('/[\s.\-\/]+/', '', trim($vatId)));
+        if (preg_match('/^([A-Z]{2})([A-Z0-9]{6,14})$/', $clean, $m) !== 1) {
+            return false;
+        }
+        static $euPrefixes = [
+            'AT', 'BE', 'BG', 'HR', 'CY', 'CZ', 'DK', 'EE', 'FI', 'FR',
+            'DE', 'GR', 'EL', 'HU', 'IE', 'IT', 'LV', 'LT', 'LU', 'MT',
+            'NL', 'PL', 'PT', 'RO', 'SK', 'SI', 'ES', 'SE',
+        ];
+        if (!in_array($m[1], $euPrefixes, true)) {
+            return false;
+        }
+        if ($m[1] === 'PL') {
+            return self::validatePlChecksum($m[2]);
+        }
+        return true;
+    }
+
+    /**
      * Pure masking of normalized tax/VAT identifiers: keeps an optional two-letter
      * country prefix and the last 2 characters while replacing the middle with '*'.
      * Returns '' for empty input and never throws.

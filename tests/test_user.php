@@ -489,6 +489,16 @@ try {
     assertTrue(NipLookup::isValidPlNip('PL') === false, 'isValidPlNip rejects a bare PL prefix without digits');
     assertTrue(NipLookup::isValidPlNip('') === false, 'isValidPlNip rejects an empty string');
 
+    // 2d. Pure NipLookup::isValidEuVatFormat validator
+    assertTrue(NipLookup::isValidEuVatFormat('PL5260001246') === true, 'isValidEuVatFormat accepts valid PL VAT ID');
+    assertTrue(NipLookup::isValidEuVatFormat('PL 526-000-12-46') === true, 'isValidEuVatFormat strips separators');
+    assertTrue(NipLookup::isValidEuVatFormat('DE129274202') === true, 'isValidEuVatFormat accepts DE VAT ID');
+    assertTrue(NipLookup::isValidEuVatFormat('FR12345678901') === true, 'isValidEuVatFormat accepts FR VAT ID');
+    assertTrue(NipLookup::isValidEuVatFormat('EL094014201') === true, 'isValidEuVatFormat accepts EL alias for GR');
+    foreach (['', '5260001246', 'PL1234567890', 'US123456789', 'DE123', 'DE123456789012345', 'DE1234_567'] as $badEuVat) {
+        assertTrue(NipLookup::isValidEuVatFormat($badEuVat) === false, 'isValidEuVatFormat rejects invalid VAT: ' . $badEuVat);
+    }
+
     // 3. Order creation, customer isolation, Proforma, HMAC webhook -> signed entitlement
     $store = new UserStore((string)$cfg['db_path']);
     $actorA = ['sub' => 'usr_alpha', 'email' => 'alpha@example.com'];
@@ -511,6 +521,7 @@ try {
     assertTrue($store->countCustomerOrders('') === 0 && $store->countCustomerOrders('usr_missing') === 0, 'countCustomerOrders returns 0 for empty or unknown sub');
     $countsStore = new UserStore($tmpDir . '/orders-counts.sqlite');
     assertTrue($countsStore->countOrdersByStatus() === [], 'countOrdersByStatus returns empty array on empty orders table');
+    assertTrue($countsStore->countAllOrders() === 0, 'countAllOrders returns 0 on empty orders table');
     assertTrue($countsStore->countCustomerOrders($actorA['sub']) === 0, 'countCustomerOrders returns 0 on empty orders table');
     $countsOrderA = $countsStore->createOrder($actorA, $rig, [
         'buyer_name' => 'Counters Sp. z o.o.',
@@ -536,10 +547,11 @@ try {
         'countOrdersByStatus groups order counts by status across all customers'
     );
     assertTrue(
-        $countsStore->countCustomerOrders($actorA['sub']) === 1
+        $countsStore->countAllOrders() === 2
+        && $countsStore->countCustomerOrders($actorA['sub']) === 1
         && $countsStore->countCustomerOrders($actorB['sub']) === 1
         && $countsStore->countCustomerOrders('usr_unknown') === 0,
-        'countCustomerOrders counts orders per customer accurately'
+        'countCustomerOrders and countAllOrders count orders accurately'
     );
 
     $isolated = false;
