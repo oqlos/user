@@ -192,6 +192,37 @@ try {
     assertTrue($countStatusSnapshotBefore === $countStatusSnapshotAfter, 'countStatus does not mutate SQLite rows');
     $countStatusPdo = null;
     $countStatusStore = null;
+    // 0-countall. Pure UserCatalog::countAllPackages returns count(self::packages($cfg)) without side effects
+    $countAllDefaultCfg = [];
+    $countAllDefaultExpected = count(UserCatalog::packages($countAllDefaultCfg));
+    assertTrue($countAllDefaultExpected > 0, 'packages() resolves a non-empty catalog from the built-in defaults for an empty config');
+    assertTrue(UserCatalog::countAllPackages($countAllDefaultCfg) === $countAllDefaultExpected, 'countAllPackages equals count(packages($cfg)) for the default catalog');
+    assertTrue(is_int(UserCatalog::countAllPackages($countAllDefaultCfg)), 'countAllPackages returns a native int');
+    $countAllVersionsPath = $tmpDir . '/count-all-versions.json';
+    assertTrue(file_put_contents($countAllVersionsPath, json_encode([
+        'versions' => [
+            [
+                'profile' => [
+                    'packages' => [
+                        ['id' => 'pkg_count_all_a', 'name' => 'Pakiet A', 'price' => '1 200 PLN', 'enabled' => true],
+                        ['id' => 'pkg_count_all_b', 'name' => 'Pakiet B', 'price' => 'Indywidualnie', 'enabled' => true],
+                        ['id' => 'pkg_count_all_c', 'name' => 'Pakiet C', 'price' => '900 PLN', 'enabled' => false],
+                        ['name' => 'Pakiet bez id', 'price' => '500 PLN', 'enabled' => true],
+                    ],
+                ],
+            ],
+        ],
+    ])) !== false, 'countAllPackages fixture versions.json is written to the temp dir');
+    $countAllFileCfg = ['dsl_versions_file' => $countAllVersionsPath];
+    assertTrue(UserCatalog::countAllPackages($countAllFileCfg) === 2, 'countAllPackages reflects packages() filtering: disabled and id-less entries are dropped');
+    assertTrue(UserCatalog::countAllPackages($countAllFileCfg) === count(UserCatalog::packages($countAllFileCfg)), 'countAllPackages always equals count(packages($cfg)) for a file-backed catalog');
+    assertTrue(UserCatalog::countAllPackages($countAllFileCfg) >= UserCatalog::countEnabledPackages($countAllFileCfg), 'countAllPackages never drops below countEnabledPackages because it counts the whole resolved catalog');
+    $countAllSnapshot = $countAllFileCfg;
+    $countAllFirst = UserCatalog::countAllPackages($countAllFileCfg);
+    $countAllSecond = UserCatalog::countAllPackages($countAllFileCfg);
+    assertTrue($countAllFirst === 2 && $countAllSecond === 2 && $countAllFileCfg === $countAllSnapshot, 'countAllPackages is pure: repeated calls are deterministic and $cfg is never mutated');
+    unlink($countAllVersionsPath);
+    assertTrue(UserCatalog::countAllPackages(['dsl_versions_file' => $tmpDir . '/count-all-missing.json']) === $countAllDefaultExpected, 'countAllPackages falls back to the default catalog when the versions file does not exist');
     // 0-ordid. Pure UserStore::isValidOrderId validates strict ord_ + 16-32 lowercase hex syntax without DB access
     assertTrue(UserStore::isValidOrderId('ord_' . str_repeat('a1', 8)) === true, 'isValidOrderId accepts the minimal 16-character hex body');
     assertTrue(UserStore::isValidOrderId('ord_' . str_repeat('0f', 10)) === true, 'isValidOrderId accepts the typical 20-character body produced by bin2hex(random_bytes(10))');

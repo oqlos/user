@@ -230,6 +230,17 @@ final class UserCatalog
     }
 
     /**
+     * Pure count of every resolved catalog package delegating to count(self::packages($cfg));
+     * never mutates $cfg.
+     *
+     * @param array<string, mixed> $cfg
+     */
+    public static function countAllPackages(array $cfg): int
+    {
+        return count(self::packages($cfg));
+    }
+
+    /**
      * Pure boolean predicate: true when the catalog exposes at least one enabled
      * package. Delegates to self::countEnabledPackages($cfg) > 0; never mutates $cfg.
      *
