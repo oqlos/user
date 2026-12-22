@@ -181,6 +181,15 @@ final class UserAuth
         return self::b64url(hash('sha256', $verifier, true));
     }
 
+    /**
+     * Pure RFC 7636 PKCE code verifier syntax validator: accepts 43..128
+     * unreserved characters [A-Za-z0-9._~-] without touching session state.
+     */
+    public static function isValidPkceVerifier(string $verifier): bool
+    {
+        return preg_match('/\A[A-Za-z0-9._~-]{43,128}\z/', $verifier) === 1;
+    }
+
     private static function fetchJson(string $url, string $issuer, ?array $form = null, ?string $bearer = null): array
     {
         if (!str_starts_with($url, $issuer . '/') || !extension_loaded('curl')) {

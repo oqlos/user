@@ -65,7 +65,7 @@ try {
     if ($op === 'healthz' && $method === 'GET') {
         $packagesCount = null;
         try {
-            $packagesCount = count(UserCatalog::findEnabledPackages($cfg));
+            $packagesCount = UserCatalog::countEnabledPackages($cfg);
         } catch (\Throwable) {
             // Health endpoint stays available even when catalog sync fails.
         }

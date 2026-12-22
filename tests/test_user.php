@@ -183,6 +183,14 @@ try {
             && $expiryProbe === ['sub' => 'auth0|expiry-probe', 'email' => 'expiry@example.com', 'exp' => 123456],
         'isSessionExpired is pure: deterministic across the boundary and the input array is never mutated'
     );
+    $prePkceSess = session_status();
+    foreach ([str_repeat('a', 43), str_repeat('a', 128), str_repeat('a.b~_-', 7) . 'x', 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk', rtrim(strtr(base64_encode(random_bytes(48)), '+/', '-_'), '=')] as $okVerifier) {
+        assertTrue(UserAuth::isValidPkceVerifier($okVerifier) === true, 'UserAuth::isValidPkceVerifier accepts ' . json_encode($okVerifier));
+    }
+    foreach (['', str_repeat('a', 42), str_repeat('a', 129), str_repeat('a', 42) . '=', str_repeat('a', 42) . '+', str_repeat('a', 42) . '/', str_repeat('a', 42) . ' ', str_repeat('a', 42) . "\n"] as $badVerifier) {
+        assertTrue(UserAuth::isValidPkceVerifier($badVerifier) === false, 'UserAuth::isValidPkceVerifier rejects ' . json_encode($badVerifier));
+    }
+    assertTrue(session_status() === $prePkceSess, 'UserAuth::isValidPkceVerifier never mutates session status');
     // 0. Pure NipLookup::maskVatId masks middle characters keeping country prefix and last 2 chars
     assertTrue(NipLookup::maskVatId('') === '', 'maskVatId returns empty string for empty input');
     assertTrue(NipLookup::maskVatId('   ..--  ') === '', 'maskVatId returns empty string for whitespace/separator-only input');
@@ -528,8 +536,9 @@ PHP;
     assertTrue(
         $hzDisabledResp['status'] === 200
         && is_array($hzDisabledJson)
-        && ($hzDisabledJson['packages_count'] ?? null) === 1,
-        'op=healthz packages_count counts only enabled packages via findEnabledPackages()'
+        && ($hzDisabledJson['packages_count'] ?? null) === 1
+        && str_contains((string)file_get_contents(dirname(__DIR__) . '/app/public/api.php'), '$packagesCount = UserCatalog::countEnabledPackages($cfg);'),
+        'op=healthz packages_count counts only enabled packages via UserCatalog::countEnabledPackages($cfg)'
     );
     $openapiResp = $invokeLocalPhp($apiScript, ['op' => 'openapi'], ['OQLOS_USER_CONFIG' => $cfgFile], $sessDir);
     assertTrue($openapiResp['status'] === 200, 'openapi endpoint is public and returns 200');
