@@ -90,6 +90,40 @@ PHP;
 };
 
 try {
+    // 0-paid. Read-only UserStore::countPaidOrders returns the int count of status='paid' orders without mutating SQLite rows
+    $countPaidDbPath = $tmpDir . '/count-paid.sqlite';
+    $countPaidStore = new UserStore($countPaidDbPath);
+    assertTrue($countPaidStore->countPaidOrders() === 0, 'countPaidOrders returns 0 for a freshly migrated database without orders');
+    assertTrue(is_int($countPaidStore->countPaidOrders()), 'countPaidOrders returns a native int even for an empty table');
+    $countPaidActor = ['sub' => 'auth0|count-paid-test', 'email' => 'count-paid@example.com'];
+    $countPaidPkg = ['id' => 'pkg_count_paid', 'name' => 'Pakiet Testowy', 'net_minor' => 12300];
+    $countPaidOrderA = $countPaidStore->createOrder($countPaidActor, $countPaidPkg, [
+        'buyer_name' => 'Test Buyer A',
+        'buyer_country' => 'PL',
+        'tenant_slug' => 'lab-a.oqlos.local',
+    ]);
+    $countPaidOrderB = $countPaidStore->createOrder($countPaidActor, $countPaidPkg, [
+        'buyer_name' => 'Test Buyer B',
+        'buyer_country' => 'PL',
+        'tenant_slug' => 'lab-b.oqlos.local',
+    ]);
+    assertTrue($countPaidOrderA['status'] === 'created' && $countPaidOrderB['status'] === 'created', 'countPaidOrders fixture orders start in the created status');
+    assertTrue($countPaidStore->countPaidOrders() === 0, 'countPaidOrders ignores orders whose status is not paid');
+    $countPaidPdo = new PDO('sqlite:' . $countPaidDbPath, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $countPaidPdo->prepare("UPDATE orders SET status = 'paid' WHERE id = :id")->execute([':id' => $countPaidOrderA['id']]);
+    assertTrue($countPaidStore->countPaidOrders() === 1, 'countPaidOrders counts exactly the orders with status = paid');
+    $countPaidSnapshotBefore = $countPaidPdo->query('SELECT * FROM orders ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+    $countPaidFirst = $countPaidStore->countPaidOrders();
+    $countPaidSecond = $countPaidStore->countPaidOrders();
+    $countPaidSnapshotAfter = $countPaidPdo->query('SELECT * FROM orders ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+    assertTrue($countPaidFirst === 1 && $countPaidSecond === 1, 'countPaidOrders is deterministic across repeated calls');
+    assertTrue($countPaidSnapshotBefore === $countPaidSnapshotAfter, 'countPaidOrders does not mutate SQLite rows');
+    $countPaidPdo->prepare("UPDATE orders SET status = 'paid' WHERE id = :id")->execute([':id' => $countPaidOrderB['id']]);
+    assertTrue($countPaidStore->countPaidOrders() === 2, 'countPaidOrders increases when another order becomes paid');
+    $countPaidPdo->prepare("UPDATE orders SET status = 'awaiting_transfer' WHERE id = :id")->execute([':id' => $countPaidOrderB['id']]);
+    assertTrue($countPaidStore->countPaidOrders() === 1, 'countPaidOrders stops counting orders that leave the paid status');
+    $countPaidPdo = null;
+    $countPaidStore = null;
     // 0. Pure NipLookup::maskVatId masks middle characters keeping country prefix and last 2 chars
     assertTrue(NipLookup::maskVatId('') === '', 'maskVatId returns empty string for empty input');
     assertTrue(NipLookup::maskVatId('   ..--  ') === '', 'maskVatId returns empty string for whitespace/separator-only input');

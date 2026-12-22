@@ -261,6 +261,15 @@ SQL);
         return $stmt !== false ? (int)$stmt->fetchColumn() : 0;
     }
 
+    /**
+     * Read-only count of orders with status='paid' without mutating SQLite rows.
+     */
+    public function countPaidOrders(): int
+    {
+        $stmt = $this->pdo->query("SELECT COUNT(*) FROM orders WHERE status = 'paid'");
+        return $stmt !== false ? (int)$stmt->fetchColumn() : 0;
+    }
+
     public function issueProforma(string $orderId, string $customerSub): array
     {
         $order = $this->getOrder($orderId);
