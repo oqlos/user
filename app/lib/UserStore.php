@@ -136,9 +136,17 @@ SQL);
         return $this->getOrder($id) ?? throw new RuntimeException('Nie udało się odczytać zamówienia.', 500);
     }
 
+    /**
+     * Pure syntax check for order identifiers: "ord_" followed by 16-32 lowercase hex characters. No DB access.
+     */
+    public static function isValidOrderId(string $orderId): bool
+    {
+        return preg_match('/^ord_[a-f0-9]{16,32}$/D', $orderId) === 1;
+    }
+
     public function getOrder(string $orderId): ?array
     {
-        if (preg_match('/^ord_[a-f0-9]{16,32}$/', $orderId) !== 1) {
+        if (!self::isValidOrderId($orderId)) {
             return null;
         }
         $stmt = $this->pdo->prepare('SELECT * FROM orders WHERE id = :id LIMIT 1');

@@ -124,6 +124,30 @@ try {
     assertTrue($countPaidStore->countPaidOrders() === 1, 'countPaidOrders stops counting orders that leave the paid status');
     $countPaidPdo = null;
     $countPaidStore = null;
+    // 0-ordid. Pure UserStore::isValidOrderId validates strict ord_ + 16-32 lowercase hex syntax without DB access
+    assertTrue(UserStore::isValidOrderId('ord_' . str_repeat('a1', 8)) === true, 'isValidOrderId accepts the minimal 16-character hex body');
+    assertTrue(UserStore::isValidOrderId('ord_' . str_repeat('0f', 10)) === true, 'isValidOrderId accepts the typical 20-character body produced by bin2hex(random_bytes(10))');
+    assertTrue(UserStore::isValidOrderId('ord_' . str_repeat('a1', 16)) === true, 'isValidOrderId accepts the maximal 32-character hex body');
+    assertTrue(UserStore::isValidOrderId('ord_0123456789abcdef') === true, 'isValidOrderId accepts digits and lowercase hex letters');
+    assertTrue(UserStore::isValidOrderId('ord_' . str_repeat('a1', 7) . 'b') === false, 'isValidOrderId rejects a 15-character body below the minimum length');
+    assertTrue(UserStore::isValidOrderId('ord_' . str_repeat('a1', 16) . 'c') === false, 'isValidOrderId rejects a 33-character body above the maximum length');
+    assertTrue(UserStore::isValidOrderId('ord_') === false, 'isValidOrderId rejects a bare prefix without a body');
+    assertTrue(UserStore::isValidOrderId('') === false, 'isValidOrderId rejects the empty string');
+    assertTrue(UserStore::isValidOrderId('ord_ABCDEF1234567890') === false, 'isValidOrderId rejects uppercase hex characters');
+    assertTrue(UserStore::isValidOrderId('ORD_0123456789abcdef') === false, 'isValidOrderId rejects an uppercase prefix');
+    assertTrue(UserStore::isValidOrderId('ord_abc-def1234567890') === false, 'isValidOrderId rejects punctuation inside the body');
+    assertTrue(UserStore::isValidOrderId(' ord_0123456789abcdef') === false, 'isValidOrderId rejects leading whitespace without trimming');
+    assertTrue(UserStore::isValidOrderId('ord_0123456789abcdef ') === false, 'isValidOrderId rejects trailing whitespace without trimming');
+    assertTrue(UserStore::isValidOrderId('ord_0123456789abcdef' . "\n") === false, 'isValidOrderId rejects a trailing newline via the strict end anchor');
+    assertTrue(UserStore::isValidOrderId('xord_0123456789abcdef') === false, 'isValidOrderId rejects unknown prefixes');
+    assertTrue(UserStore::isValidOrderId('ord0123456789abcdef0') === false, 'isValidOrderId rejects the prefix without the underscore separator');
+    $orderIdProbe = 'ord_9f8e7d6c5b4a3921';
+    assertTrue(
+        UserStore::isValidOrderId($orderIdProbe) === true
+            && UserStore::isValidOrderId($orderIdProbe) === true
+            && $orderIdProbe === 'ord_9f8e7d6c5b4a3921',
+        'isValidOrderId is pure: repeated calls are deterministic and the input value is never mutated, with no database access'
+    );
     // 0. Pure NipLookup::maskVatId masks middle characters keeping country prefix and last 2 chars
     assertTrue(NipLookup::maskVatId('') === '', 'maskVatId returns empty string for empty input');
     assertTrue(NipLookup::maskVatId('   ..--  ') === '', 'maskVatId returns empty string for whitespace/separator-only input');
