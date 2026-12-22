@@ -124,6 +124,48 @@ try {
     assertTrue($countPaidStore->countPaidOrders() === 1, 'countPaidOrders stops counting orders that leave the paid status');
     $countPaidPdo = null;
     $countPaidStore = null;
+    // 0-status. Read-only UserStore::countStatus returns the exact count of orders matching a status (0 for blank/unknown) and countPaidOrders delegates to countStatus('paid')
+    $countStatusDbPath = $tmpDir . '/count-status.sqlite';
+    $countStatusStore = new UserStore($countStatusDbPath);
+    assertTrue($countStatusStore->countStatus('created') === 0, 'countStatus returns 0 for a freshly migrated database without orders');
+    assertTrue(is_int($countStatusStore->countStatus('created')), 'countStatus returns a native int even for an empty table');
+    $countStatusActor = ['sub' => 'auth0|count-status-test', 'email' => 'count-status@example.com'];
+    $countStatusPkg = ['id' => 'pkg_count_status', 'name' => 'Pakiet Testowy', 'net_minor' => 9900];
+    $countStatusOrderA = $countStatusStore->createOrder($countStatusActor, $countStatusPkg, [
+        'buyer_name' => 'Status Buyer A',
+        'buyer_country' => 'PL',
+        'tenant_slug' => 'lab-a.oqlos.local',
+    ]);
+    $countStatusOrderB = $countStatusStore->createOrder($countStatusActor, $countStatusPkg, [
+        'buyer_name' => 'Status Buyer B',
+        'buyer_country' => 'PL',
+        'tenant_slug' => 'lab-b.oqlos.local',
+    ]);
+    $countStatusOrderC = $countStatusStore->createOrder($countStatusActor, $countStatusPkg, [
+        'buyer_name' => 'Status Buyer C',
+        'buyer_country' => 'PL',
+        'tenant_slug' => 'lab-c.oqlos.local',
+    ]);
+    assertTrue($countStatusStore->countStatus('created') === 3, 'countStatus counts exactly the orders matching the created status');
+    assertTrue($countStatusStore->countStatus('paid') === 0 && $countStatusStore->countPaidOrders() === 0, 'countStatus and countPaidOrders agree before any order is paid');
+    $countStatusPdo = new PDO('sqlite:' . $countStatusDbPath, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $countStatusPdo->prepare("UPDATE orders SET status = 'paid' WHERE id = :id")->execute([':id' => $countStatusOrderA['id']]);
+    $countStatusPdo->prepare("UPDATE orders SET status = 'awaiting_transfer' WHERE id = :id")->execute([':id' => $countStatusOrderB['id']]);
+    assertTrue($countStatusStore->countStatus('created') === 1, 'countStatus stops counting orders that leave the queried status');
+    assertTrue($countStatusStore->countStatus('paid') === 1 && $countStatusStore->countPaidOrders() === 1, 'countPaidOrders delegates to countStatus with the paid status');
+    assertTrue($countStatusStore->countStatus('awaiting_transfer') === 1, 'countStatus matches the awaiting_transfer status exactly');
+    assertTrue($countStatusStore->countStatus('') === 0, 'countStatus returns 0 for the empty string');
+    assertTrue($countStatusStore->countStatus('   ') === 0, 'countStatus returns 0 for whitespace-only input');
+    assertTrue($countStatusStore->countStatus('PAID') === 0, 'countStatus matches statuses case-sensitively');
+    assertTrue($countStatusStore->countStatus('nonexistent_status') === 0, 'countStatus returns 0 for unknown statuses');
+    $countStatusSnapshotBefore = $countStatusPdo->query('SELECT * FROM orders ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+    $countStatusFirst = $countStatusStore->countStatus('paid');
+    $countStatusSecond = $countStatusStore->countStatus('paid');
+    $countStatusSnapshotAfter = $countStatusPdo->query('SELECT * FROM orders ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+    assertTrue($countStatusFirst === 1 && $countStatusSecond === 1, 'countStatus is deterministic across repeated calls');
+    assertTrue($countStatusSnapshotBefore === $countStatusSnapshotAfter, 'countStatus does not mutate SQLite rows');
+    $countStatusPdo = null;
+    $countStatusStore = null;
     // 0-ordid. Pure UserStore::isValidOrderId validates strict ord_ + 16-32 lowercase hex syntax without DB access
     assertTrue(UserStore::isValidOrderId('ord_' . str_repeat('a1', 8)) === true, 'isValidOrderId accepts the minimal 16-character hex body');
     assertTrue(UserStore::isValidOrderId('ord_' . str_repeat('0f', 10)) === true, 'isValidOrderId accepts the typical 20-character body produced by bin2hex(random_bytes(10))');

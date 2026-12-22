@@ -294,8 +294,20 @@ SQL);
      */
     public function countPaidOrders(): int
     {
-        $stmt = $this->pdo->query("SELECT COUNT(*) FROM orders WHERE status = 'paid'");
-        return $stmt !== false ? (int)$stmt->fetchColumn() : 0;
+        return $this->countStatus('paid');
+    }
+
+    /**
+     * Read-only exact count of orders matching a given status (0 for blank or unknown statuses).
+     */
+    public function countStatus(string $status): int
+    {
+        if (trim($status) === '') {
+            return 0;
+        }
+        $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM orders WHERE status = :status');
+        $stmt->execute([':status' => $status]);
+        return (int)$stmt->fetchColumn();
     }
 
     public function issueProforma(string $orderId, string $customerSub): array
